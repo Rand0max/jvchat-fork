@@ -14,9 +14,15 @@
 
 ### Mainteneur : **Rand0max**
 
-### Dernière version : **0.2.9 - 09/07/2026**
+### Dernière version : **0.3.0 - 12/12/2026**
 
 ## Changelog
+
+### 0.3.0 — 12/12/2026
+- Support du nouveau header JVC (novembre 2026) : masquage du bandeau et de la barre de liens, détection du compte connecté et des compteurs MP / notifications (le formulaire de réponse est de nouveau affiché)
+- Mode éco par défaut pour éviter les erreurs 429 : actualisation toutes les 10 s au plus vite, ralentie à 30 s quand l'onglet est en arrière-plan
+- Gestion de l'erreur 429 : pause automatique puis reprise, désactivation du mode turbo
+- Nouvelle option expérimentale « Requêtes rapides » (GM_xmlhttpRequest) pour retrouver le rythme d'origine, avec repli automatique en cas d'échec
 
 ### 0.2.9 — 09/07/2026
 - Correction d'un crash lors de la détection des mosaïques d'images

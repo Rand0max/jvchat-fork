@@ -4,7 +4,7 @@
 // @author       Blaff & Rand0max
 // @namespace    JVChatPremium
 // @license      MIT
-// @version      0.2.9
+// @version      0.3.0
 // @match        http://*.jeuxvideo.com/forums/42-*
 // @match        https://*.jeuxvideo.com/forums/42-*
 // @match        http://*.jeuxvideo.com/forums/1-*
@@ -12,6 +12,9 @@
 // @grant        GM.getResourceText
 // @grant        GM_getResourceText
 // @grant        GM_addStyle
+// @grant        GM.xmlHttpRequest
+// @grant        GM_xmlhttpRequest
+// @connect      jeuxvideo.com
 // @require      https://cdn.jsdelivr.net/npm/fflate/umd/index.js
 // @resource     JVCHAT_CSS https://raw.githubusercontent.com/Rand0max/jvchat-fork/refs/heads/master/jvchat-premium.css
 // @downloadURL  https://github.com/Rand0max/jvchat-fork/raw/refs/heads/master/JVChat_Premium.user.js
@@ -68,10 +71,21 @@ let firstMessageDate = undefined;
 let lastEditionTime = {};  // id => [timestamp, edition, deleted]
 let messagesByPage = {};
 let userConnected = undefined;
-let updateIntervals = [2, 3, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 10, 10, 10, 10, 10, 10, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 30, 30, 30, 30, 30, 30, 30, 30, 60];
+// Depuis novembre 2026, Cloudflare répond 429 quand les pages de topic sont rafraîchies trop souvent
+// en XHR. Le rythme d'origine n'est donc conservé que si les requêtes passent par le gestionnaire
+// de scripts (option "Requêtes rapides"), sinon JVChat reste sur les intervalles éco.
+let fastUpdateIntervals = [2, 3, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 10, 10, 10, 10, 10, 10, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 30, 30, 30, 30, 30, 30, 30, 30, 60];
+let ecoUpdateIntervals = [10, 12, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 20, 20, 20, 20, 20, 20, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 35, 35, 35, 35, 35, 35, 35, 35, 60];
 let transisitions = [0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 19, 19, 19, 19, 19, 19, 19, 19, 31];
 let updateIntervalIdx = 2;
-let updateIntervalMax = updateIntervals.length - 1;
+let updateIntervalMax = ecoUpdateIntervals.length - 1;
+let hiddenUpdateInterval = 30000;
+let lastUpdateTimestamp = 0;
+let fastTransportBroken = false;
+let rateLimitedUntil = 0;
+let rateLimitHits = 0;
+let rateLimitCooldown = 60000;
+let rateLimitMaxCooldown = 600000;
 let isLocked = false;
 let isError = false;
 let isAlert = false;
@@ -117,6 +131,7 @@ function defaultConfig() {
         load_images: false,
         hide_mosaic: false,
         hide_risibank: true,
+        fast_requests: false,
         turbo_alerted: false,
         sound: "data:audio/mp3;base64, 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KZ+4/J4hhPMbxk9uZlkvh6/jLtS6T9noZlleNzM1apGt+7CwkdfONPpLpNT0rivtF6d5JRejlihnmuTMIf3OWsl7KKKapZHQ3IBmnFlUchyHaOIzN+Syuo2SUVYPlNqCn+n4xG78SrR1lD/QTSyWlcKHJychjdSVSWMwDAM3EY7Rf/////4vzXlEEQJGHKsO7LsZ6U2J2PwPQf/////wNDUARKBH5g6tXeyKSKCcnRpY3DcYAAEAAAMEoLwyQhqjAOAaMLkNqt00SR7TGnEwMCcLkwGAN/0YLQF4kEeYBQBxgMgDf5zDxADC4wy5TXmbBm6JJimNECMEY0V/+ZUKbI8RFS75hwiwRgQhhQ3//mSGBgiSmIDAYQ8RaowYaYQy///4FAgIFCFcICDBAACE//uSxO0AK+Iu+xnsAAT7PuBXPaAAsrSBICGWxf///q8USLIIaMqLIIUF1n1hhHpwYQrd////69i6hehbyJiOCcatiVjSXVaU3Fpsebiy2x/////+jW3RSxAe2JliKcPPIim67osRh10V2u7ALDWcx1hv///////DiG7T48oOzeXsjTHhtmap3fdFMdYWZaysLddlhtaIrlpqFlMSp//////////3Hh1Qdf8HMPUvasytPttG5svXpBLO1LJlr//////7WYlRuzEotEYCfqZiTvX4k5UPRJynekxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqv/7ksQ5A8AAAaQcAAAgAAA0gAAABKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo="
     };
@@ -593,19 +608,54 @@ function parseMessage(elem) {
     };
 }
 
-function parseUserInfo(elem) {
-    let accountMp = elem.getElementsByClassName("headerAccount__pm")[0];
-    if (accountMp === undefined) {
-        return { author: undefined, avatar: undefined, mp: undefined, notif: undefined };
+function queryFirst(elem, selectors) {
+    for (let selector of selectors) {
+        let found = elem.querySelector(selector);
+        if (found) {
+            return found;
+        }
     }
-    let accountNotif = elem.getElementsByClassName("headerAccount__notif")[0];
-    let avatarBox = elem.getElementsByClassName("headerAccount__avatar")[0];
-    let authorBox = elem.getElementsByClassName("headerAccount__pseudo")[0];
-    let mp = parseInt(accountMp.getAttribute("data-val"));
-    let notif = parseInt(accountNotif.getAttribute("data-val"));
-    let avatar = avatarBox.style["background-image"].slice(5, -2).replace("/avatar-md/", "/avatar/");
-    let author = authorBox.textContent.trim();
-    return { author: author, avatar: avatar, mp: mp, notif: notif };
+    return null;
+}
+
+function parseHeaderCounter(elem) {
+    // data-val peut valoir "9+" depuis le header de novembre 2026
+    let value = elem ? parseInt(elem.getAttribute("data-val"), 10) : NaN;
+    return Number.isFinite(value) ? value : 0;
+}
+
+function parseUserInfo(elem) {
+    const disconnected = { author: undefined, avatar: undefined, mp: undefined, notif: undefined };
+
+    // Header de novembre 2026 : les compteurs MP / notifications sont des onglets du menu du compte
+    // (#header-account-tab-pm, #header-account-tab-notif). Ancien header : .headerAccount__pm / __notif.
+    let account = elem.querySelector(".headerAccount--user");
+    let accountMp = queryFirst(elem, ["#header-account-tab-pm", ".js-header-mp", ".headerAccount__pm"]);
+    if (!account && !accountMp) {
+        return disconnected;
+    }
+
+    // Le bloc "Connexion" d'un visiteur déconnecté porte aussi .headerAccount__pseudo : on se limite au compte
+    let scope = account || elem;
+    let authorBox = scope.querySelector(".headerAccount__pseudo");
+    let author = authorBox ? authorBox.textContent.trim() : "";
+    if (author === "") {
+        return disconnected;
+    }
+
+    let accountNotif = queryFirst(elem, ["#header-account-tab-notif", ".js-header-notif", ".headerAccount__notif"]);
+
+    let avatar = undefined;
+    let avatarBox = scope.querySelector(".headerAccount__avatar");
+    if (avatarBox) {
+        let match = avatarBox.style.backgroundImage.match(/url\((['"]?)(.*?)\1\)/);
+        let src = match ? match[2] : avatarBox.getAttribute("src");
+        if (src) {
+            avatar = src.replace("/avatar-md/", "/avatar/");
+        }
+    }
+
+    return { author: author, avatar: avatar, mp: parseHeaderCounter(accountMp), notif: parseHeaderCounter(accountNotif) };
 }
 
 function getPage(elem) {
@@ -877,6 +927,13 @@ function getPanelHtml() {
                         </label>
                         <p>Masque le panneau d'images ajouté par le userscript RisiBank pour gagner de la place verticale.</p>
                     </div>
+                    <div class="jvchat-config-option jvchat-hide" id="jvchat-fast-requests">
+                        <label>
+                            <input id="jvchat-fast-requests-checkbox" type="checkbox">
+                            <span id="jvchat-fast-requests-span">Requêtes rapides</span>
+                        </label>
+                        <p>Rétablit le rythme d'actualisation d'origine en faisant passer les requêtes par votre gestionnaire de scripts, afin d'éviter le blocage de JVC (erreur 429). Expérimental : surtout fiable avec Tampermonkey.</p>
+                    </div>
                     <div class="jvchat-config-option" id="jvchat-turbo-delay">
                         <label>
                             <span>Délai Turbo</span>
@@ -967,6 +1024,12 @@ function clearPage(document) {
         contentAside.classList.add("jvchat-hide");
     }
 
+    // Header de novembre 2026 : bandeau fixe (#header-main) et barre de liens des consoles (.layout__linkBar)
+    let newHeaderBlocks = document.querySelectorAll("#header-main, .layout__linkBar");
+    for (let block of newHeaderBlocks) {
+        block.classList.add("jvchat-hide");
+    }
+
     // Hide ads inside forum-main-col
     let adsInForum = document.querySelectorAll("#forum-main-col ins[data-ad-position], #forum-main-col .nosticky");
     for (let ad of adsInForum) {
@@ -1015,6 +1078,13 @@ function clearPage(document) {
         document.body.classList.add("jvchat-hide-risibank");
     }
 
+    // L'option n'a de sens que si le gestionnaire de scripts expose GM_xmlhttpRequest / GM.xmlHttpRequest
+    if (getGmXhr() !== undefined) {
+        document.getElementById("jvchat-fast-requests").classList.remove("jvchat-hide");
+    }
+    document.getElementById("jvchat-fast-requests-checkbox").checked = configuration["fast_requests"];
+    document.getElementById("jvchat-fast-requests-checkbox").addEventListener("change", tryCatch(toggleFastRequestsOption));
+
     watchExternalBlocks();
 
     if (configuration["hide_alerts"]) {
@@ -1047,8 +1117,11 @@ function clearPage(document) {
                 newHr.removeAttribute("id");
             }
             nbNewMessage = 0;
-        } else if (!isError && !isLocked) {
-            setFavicon("");
+        } else {
+            if (!isError && !isLocked) {
+                setFavicon("");
+            }
+            resumeUpdatesWhenVisible();
         }
     });
 }
@@ -1077,6 +1150,94 @@ function forceUpdate() {
         clearTimeout(currentTimeoutId);
         updateMessages(currentFetchedPage, true);
     }
+}
+
+function getGmXhr() {
+    if (typeof GM_xmlhttpRequest === "function") {
+        return GM_xmlhttpRequest;
+    }
+    if (typeof GM !== "undefined" && GM && typeof GM.xmlHttpRequest === "function") {
+        return function gmXhr(details) {
+            // Certains gestionnaires renvoient une promesse rejetée en plus d'appeler onerror
+            let pending = GM.xmlHttpRequest(details);
+            if (pending && typeof pending.catch === "function") {
+                pending.catch(function () { });
+            }
+        };
+    }
+    return undefined;
+}
+
+function isFastTransportActive() {
+    return !!(configuration && configuration["fast_requests"]) && !fastTransportBroken && getGmXhr() !== undefined;
+}
+
+function getUpdateInterval() {
+    let fast = isFastTransportActive();
+    let interval = turboActivated ? configuration["turbo_delay"] : (fast ? fastUpdateIntervals : ecoUpdateIntervals)[updateIntervalIdx] * 1000;
+    // Mode éco : un onglet en arrière-plan reste actualisé (compteur du favicon, alerte sonore) mais au ralenti
+    if (!fast && document.hidden) {
+        interval = Math.max(interval, hiddenUpdateInterval);
+    }
+    return interval;
+}
+
+function resumeUpdatesWhenVisible() {
+    // Mode éco : l'actualisation était ralentie en arrière-plan, on reprend le rythme normal sans attendre
+    if (fetchingMessages || isFastTransportActive()) {
+        return;
+    }
+    let wait = lastUpdateTimestamp + getUpdateInterval() - getTimestamp();
+    clearTimeout(currentTimeoutId);
+    currentTimeoutId = setTimeout(tryCatch(function resumedUpdate() {
+        updateMessages(currentFetchedPage, true);
+    }), Math.max(0, wait));
+}
+
+function formatDelay(ms) {
+    let seconds = Math.ceil(ms / 1000);
+    if (seconds < 120) {
+        return `${seconds} secondes`;
+    }
+    return `${Math.round(seconds / 60)} minutes`;
+}
+
+function parseRetryAfter(value) {
+    if (!value) {
+        return undefined;
+    }
+    let seconds = Number(value);
+    if (!Number.isFinite(seconds)) {
+        seconds = (Date.parse(value) - getTimestamp()) / 1000;
+    }
+    return seconds > 0 ? seconds : undefined;
+}
+
+// JVC (Cloudflare) a répondu 429 : on suspend l'actualisation au lieu d'insister, ce qui prolongerait le blocage
+function setRateLimited(retryAfter) {
+    rateLimitHits++;
+    let cooldown = Math.min(rateLimitCooldown * Math.pow(2, rateLimitHits - 1), rateLimitMaxCooldown);
+    if (retryAfter > 0) {
+        cooldown = Math.max(cooldown, retryAfter * 1000);
+    }
+    rateLimitedUntil = getTimestamp() + cooldown;
+
+    let message = `JVC limite temporairement les actualisations de JVChat (erreur 429). Reprise automatique dans ${formatDelay(cooldown)}.`;
+
+    let turboCheckbox = document.getElementById("jvchat-turbo-checkbox");
+    if (turboActivated && turboCheckbox) {
+        turboCheckbox.checked = false;
+        toggleTurbo();
+        message += " Le mode turbo a été désactivé.";
+    }
+
+    if (!isError || !configuration["hide_alerts"]) {
+        setFixedAlert("warning", message, true);
+    }
+    isError = true;
+    isLocked = false;
+    isAlert = false;
+    return cooldown;
 }
 
 function scheduleTurboWarningDelay() {
@@ -1123,7 +1284,7 @@ function toggleTurbo(event) {
             saveConfig();
             alert(
                 "Attention : le mode turbo va multiplier le nombre de requêtes effectuées pour récupérer les nouveaux messages.\n\n" +
-                "Cependant, si trop de requêtes sont effecutées par minute, JVC va délibérement ralentir votre connexion.\n\n" +
+                "Cependant, si trop de requêtes sont effectuées par minute, JVC bloque temporairement l'actualisation (erreur 429) et JVChat désactive alors le mode turbo.\n\n" +
                 "N'activez le mode turbo que si vous participez à un quiz et qu'une question est sur le point d'être posée."
             );
         }
@@ -1160,6 +1321,18 @@ function toggleHideMosaicOption(event) {
 function toggleHideRisibankOption(event) {
     let checked = document.getElementById("jvchat-hide-risibank-checkbox").checked;
     setExternalBlockHidden("risibank", checked);
+}
+
+function toggleFastRequestsOption() {
+    let checked = document.getElementById("jvchat-fast-requests-checkbox").checked;
+    configuration["fast_requests"] = checked;
+    saveConfig();
+    // Nouvelle chance au transport GM s'il avait été écarté pendant cette session
+    fastTransportBroken = false;
+    updateIntervalIdx = 2;
+    if (checked) {
+        forceUpdate();
+    }
 }
 
 const externalBlocks = {
@@ -2694,6 +2867,16 @@ function updateMessages(page, goToLast) {
         return;
     }
 
+    let cooldown = rateLimitedUntil - getTimestamp();
+    if (cooldown > 0) {
+        // Erreur 429 en cours : aucune requête avant la fin du délai, même pour une actualisation forcée
+        fetchingMessages = false;
+        currentTimeoutId = setTimeout(tryCatch(function cooldownUpdate() {
+            updateMessages(page, goToLast);
+        }), cooldown);
+        return;
+    }
+
     let timestamp = getTimestamp();
 
     function scheduleNextUpdate(interval, p, goLast) {
@@ -2704,10 +2887,11 @@ function updateMessages(page, goToLast) {
     };
 
     function onSuccess(res) {
+        rateLimitHits = 0;
         let parsed = parsePage(res, timestamp);
         let lastPage = parsed.lastPage;
         let currPage = parsed.page;
-        let interval = turboActivated ? configuration["turbo_delay"] : updateIntervals[updateIntervalIdx] * 1000;
+        let interval = getUpdateInterval();
 
         if (page < lastPage && goToLast) {
             updateMessages(page + 1, true);
@@ -2720,7 +2904,11 @@ function updateMessages(page, goToLast) {
         }
     }
 
-    function onError(err, code) {
+    function onError(err, code, details) {
+        if (code === 429) {
+            scheduleNextUpdate(setRateLimited(details && details.retryAfter), page, true);
+            return;
+        }
         if (code === 0) {
             scheduleDegradedRefreshWarning();
             scheduleNextUpdate(turboActivated ? configuration["turbo_delay"] : 10000, page, true);
@@ -2747,6 +2935,7 @@ function updateMessages(page, goToLast) {
 
     fetchingMessages = true;
     currentFetchedPage = page;
+    lastUpdateTimestamp = timestamp;
     urlToFetch.page = page;
     urlToFetch.domain = "https://www.jeuxvideo.com/forums";
     let urlLastPage = buildURL(urlToFetch);
@@ -2755,6 +2944,11 @@ function updateMessages(page, goToLast) {
 
 function checkEdited() {
     if (!shouldCheckEdited || currentFetchedPage === 1 || isError) {
+        return;
+    }
+
+    // Mode éco : pas de requête supplémentaire tant que l'onglet est en arrière-plan
+    if (document.hidden && !isFastTransportActive()) {
         return;
     }
 
@@ -3108,6 +3302,19 @@ function bindJVChatButton(document) {
 
 function request(mode, url, callbackSuccess, callbackError, callbackTimeout, data, json, timeout, nocache) {
     json = !!json;
+    if (data === undefined) {
+        data = null;
+    }
+    // Seules les pages HTML sont soumises à la limite Cloudflare : les appels JSON, identiques à ceux
+    // du site, restent en XHR natif (cookies et jetons de session garantis).
+    if (!json && isFastTransportActive()) {
+        gmRequest(mode, url, callbackSuccess, callbackError, callbackTimeout, data, timeout, nocache);
+    } else {
+        xhrRequest(mode, url, callbackSuccess, callbackError, callbackTimeout, data, json, timeout, nocache);
+    }
+}
+
+function xhrRequest(mode, url, callbackSuccess, callbackError, callbackTimeout, data, json, timeout, nocache) {
     let xhr = new XMLHttpRequest();
     xhr.timeout = timeout;
 
@@ -3127,23 +3334,23 @@ function request(mode, url, callbackSuccess, callbackError, callbackTimeout, dat
 
     xhr.onload = tryCatch(function xhrOnLoad() {
         if (xhr.status !== 200) {
-            callbackError(`La requête a retourné une erreur (${xhr.status}) : ${xhr.statusText}`, xhr.status);
+            let details = { retryAfter: parseRetryAfter(xhr.getResponseHeader("Retry-After")) };
+            callbackError(`La requête a retourné une erreur (${xhr.status}) : ${xhr.statusText}`, xhr.status, details);
             return;
         }
         callbackSuccess(xhr.response, xhr.response.URL);
     });
 
-    if (data === undefined) {
-        data = null;
-    }
+    xhr.open(mode, url, true);
 
     if (json) {
+        // Mêmes en-têtes que les appels AJAX du site
+        xhr.setRequestHeader("Accept", "application/json");
+        xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
         xhr.responseType = "json";
     } else {
         xhr.responseType = "document";
     }
-
-    xhr.open(mode, url, true);
 
     if (nocache) {
         xhr.setRequestHeader("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -3151,6 +3358,92 @@ function request(mode, url, callbackSuccess, callbackError, callbackTimeout, dat
 
     xhr.send(data);
 };
+
+function disableFastTransport() {
+    if (fastTransportBroken) {
+        return;
+    }
+    fastTransportBroken = true;
+    updateIntervalIdx = 2;
+    addAlertbox("warning", "Le mode « Requêtes rapides » ne fonctionne pas avec votre gestionnaire de scripts : JVChat repasse en mode par défaut pour cette session.");
+}
+
+// Option "Requêtes rapides" : la page est demandée par le gestionnaire de scripts avec les en-têtes
+// d'une navigation, les seuls que Cloudflare ne limite pas (un XHR natif ne peut pas les définir).
+function gmRequest(mode, url, callbackSuccess, callbackError, callbackTimeout, data, timeout, nocache) {
+    // Jeu d'en-têtes repris du fork de Lantea-Git (issue #17), validé sous Tampermonkey
+    let headers = {
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-User": "?1",
+        "Upgrade-Insecure-Requests": "1",
+        "Priority": "u=0, i"
+    };
+    if (nocache) {
+        headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+    }
+
+    let fellBack = false;
+
+    // Repli : la même requête en XHR natif. Si elle aboutit, c'est bien le transport GM qui est en
+    // cause (typiquement un 403 Cloudflare quand les cookies partitionnés ne sont pas transmis).
+    function fallback() {
+        if (fellBack) {
+            return;
+        }
+        fellBack = true;
+        xhrRequest(mode, url, function fallbackSuccess(res, resUrl) {
+            disableFastTransport();
+            callbackSuccess(res, resUrl);
+        }, callbackError, callbackTimeout, data, false, timeout, nocache);
+    }
+
+    try {
+        getGmXhr()({
+            method: mode,
+            url: url,
+            headers: headers,
+            data: data === null ? undefined : data,
+            timeout: timeout,
+            // Tampermonkey : transmet les cookies Cloudflare "Partitioned" depuis l'arrière-plan de l'extension
+            cookiePartition: { topLevelSite: location.origin },
+
+            onload: tryCatch(function gmOnLoad(res) {
+                if (res.status === 403 || res.status === 0) {
+                    fallback();
+                    return;
+                }
+                if (res.status !== 200) {
+                    let retryAfter = (res.responseHeaders || "").match(/^retry-after:\s*(.+)$/im);
+                    let details = { retryAfter: parseRetryAfter(retryAfter ? retryAfter[1].trim() : null) };
+                    callbackError(`La requête a retourné une erreur (${res.status}) : ${res.statusText}`, res.status, details);
+                    return;
+                }
+                let doc = new DOMParser().parseFromString(res.responseText, "text/html");
+                callbackSuccess(doc, res.finalUrl);
+            }),
+
+            onerror: tryCatch(function gmOnError() {
+                fallback();
+            }),
+
+            ontimeout: tryCatch(function gmOnTimeout() {
+                callbackTimeout(`La délai d'attente de la requête a expiré`);
+            }),
+
+            onabort: tryCatch(function gmOnAbort() {
+                if (!leavingTopic) {
+                    callbackTimeout(`La requête a été interrompue pour une raison inconnue`);
+                }
+            })
+        });
+    } catch (err) {
+        console.warn("[JVChat] GM_xmlhttpRequest indisponible :", err);
+        fallback();
+    }
+}
 
 // On copie/colle le code de TopicLive et on se sent développeur :)
 function makeFavicon() {
