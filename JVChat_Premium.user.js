@@ -4,7 +4,7 @@
 // @author       Blaff & Rand0max
 // @namespace    JVChatPremium
 // @license      MIT
-// @version      0.4.1
+// @version      0.4.2
 // @match        http://*.jeuxvideo.com/forums/42-*
 // @match        https://*.jeuxvideo.com/forums/42-*
 // @match        http://*.jeuxvideo.com/forums/1-*
@@ -123,6 +123,7 @@ let fetchingMessages = false;
 let leavingTopic = false;
 let storageKey = "jvchat-premium-configuration";
 let autoStartOffKey = "jvchat-premium-autostart-off";
+let resumeKey = "jvchat-premium-resume";
 let ringBell = undefined;
 let configuration = undefined;
 
@@ -1357,22 +1358,23 @@ function getTopicKey() {
     }
 }
 
-// "Quitter JVChat" suspend l'activation automatique pour ce topic, dans cet onglet, jusqu'à ce que
-// JVChat y soit relancé à la main.
-function setAutoStartOff(off) {
+// Marqueurs propres à un topic, valables dans cet onglet : "Quitter JVChat" y suspend l'activation
+// automatique jusqu'à une relance manuelle, et un rechargement demandé depuis JVChat (vérification
+// Cloudflare) le relance une fois au retour.
+function setTopicFlag(key, on) {
     try {
         let topicKey = getTopicKey();
-        if (off && topicKey !== undefined) {
-            sessionStorage.setItem(autoStartOffKey, topicKey);
-        } else if (!off) {
-            sessionStorage.removeItem(autoStartOffKey);
+        if (on && topicKey !== undefined) {
+            sessionStorage.setItem(key, topicKey);
+        } else if (!on) {
+            sessionStorage.removeItem(key);
         }
     } catch { /* stockage de session indisponible */ }
 }
 
-function isAutoStartOff() {
+function hasTopicFlag(key) {
     try {
-        let stored = sessionStorage.getItem(autoStartOffKey);
+        let stored = sessionStorage.getItem(key);
         return stored !== null && stored === getTopicKey();
     } catch {
         return false;
@@ -1390,13 +1392,36 @@ function getClassicViewUrl() {
 function quitJVChat() {
     // JVChat transforme trop la page pour la restaurer sur place : on recharge le topic en affichage classique
     leavingTopic = true;
-    setAutoStartOff(true);
+    setTopicFlag(autoStartOffKey, true);
     let url = getClassicViewUrl();
     if (url === location.href) {
         location.reload();
     } else {
         location.assign(url);
     }
+}
+
+function reloadAndResume() {
+    // La vérification Cloudflare ne se passe que par un chargement normal de la page : JVChat sera
+    // relancé au retour sur le topic (voir shouldAutoStart)
+    leavingTopic = true;
+    setTopicFlag(resumeKey, true);
+    location.reload();
+}
+
+// Cloudflare exige une vérification du navigateur (403 avec l'en-tête cf-mitigated: challenge).
+// Aucune requête en arrière-plan ne peut la passer, pas même celles du site : il faut recharger la page.
+function setChallenged() {
+    if (!isError || !configuration["hide_alerts"]) {
+        setFixedAlert("warning", "Cloudflare demande une vérification de votre navigateur (erreur 403), que JVChat ne peut pas passer à votre place. Rechargez la page pour la valider : JVChat se relancera ensuite.", true);
+        let fixedAlert = document.getElementById("jvchat-fixed-alert");
+        // Avec "Cacher les alertes", le message est une alerte refermable ajoutée juste après
+        let alertBox = configuration["hide_alerts"] ? fixedAlert.nextElementSibling : fixedAlert;
+        alertBox.getElementsByClassName("alert-row")[0].insertAdjacentHTML("beforeend", `<button type="button" class="jvchat-alert-reload">Recharger la page</button>`);
+    }
+    isError = true;
+    isLocked = false;
+    isAlert = false;
 }
 
 function getGmXhr() {
@@ -1761,6 +1786,8 @@ function closeAlert(event) {
     } else if (target.classList.contains("jvchat-alert-hide")) {
         let parent = target.parentElement;
         parent.classList.add("jvchat-hide");
+    } else if (target.classList.contains("jvchat-alert-reload")) {
+        reloadAndResume();
     }
 }
 
@@ -3095,7 +3122,8 @@ function triggerJVChat() {
     }
 
     // JVChat est (re)lancé sur ce topic : l'activation automatique y redevient possible
-    setAutoStartOff(false);
+    setTopicFlag(autoStartOffKey, false);
+    setTopicFlag(resumeKey, false);
 
     freshHash = getHash(document);
     freshDeletionHash = getDeletionHash(document);
@@ -3256,6 +3284,12 @@ function updateMessages(page, goToLast) {
     function onError(err, code, details) {
         if (code === 429) {
             scheduleNextUpdate(setRateLimited(details && details.retryAfter), page, true);
+            return;
+        }
+        if (details && details.challenge) {
+            // Nouvel essai chaque minute : la vérification a pu être passée dans un autre onglet
+            setChallenged();
+            scheduleNextUpdate(60000, page, true);
             return;
         }
         if (code === 0) {
@@ -3665,6 +3699,11 @@ function request(mode, url, callbackSuccess, callbackError, callbackTimeout, dat
     }
 }
 
+function httpErrorMessage(status, statusText) {
+    // HTTP/2 ne transmet pas de libellé d'erreur
+    return `La requête a retourné une erreur (${status})` + (statusText ? ` : ${statusText}` : "");
+}
+
 function xhrRequest(mode, url, callbackSuccess, callbackError, callbackTimeout, data, json, timeout, nocache) {
     let xhr = new XMLHttpRequest();
     xhr.timeout = timeout;
@@ -3685,8 +3724,11 @@ function xhrRequest(mode, url, callbackSuccess, callbackError, callbackTimeout, 
 
     xhr.onload = tryCatch(function xhrOnLoad() {
         if (xhr.status !== 200) {
-            let details = { retryAfter: parseRetryAfter(xhr.getResponseHeader("Retry-After")) };
-            callbackError(`La requête a retourné une erreur (${xhr.status}) : ${xhr.statusText}`, xhr.status, details);
+            let details = {
+                retryAfter: parseRetryAfter(xhr.getResponseHeader("Retry-After")),
+                challenge: xhr.status === 403 && xhr.getResponseHeader("cf-mitigated") === "challenge"
+            };
+            callbackError(httpErrorMessage(xhr.status, xhr.statusText), xhr.status, details);
             return;
         }
         callbackSuccess(xhr.response, xhr.response.URL);
@@ -3769,7 +3811,7 @@ function gmRequest(mode, url, callbackSuccess, callbackError, callbackTimeout, d
                 if (res.status !== 200) {
                     let retryAfter = (res.responseHeaders || "").match(/^retry-after:\s*(.+)$/im);
                     let details = { retryAfter: parseRetryAfter(retryAfter ? retryAfter[1].trim() : null) };
-                    callbackError(`La requête a retourné une erreur (${res.status}) : ${res.statusText}`, res.status, details);
+                    callbackError(httpErrorMessage(res.status, res.statusText), res.status, details);
                     return;
                 }
                 let doc = new DOMParser().parseFromString(res.responseText, "text/html");
@@ -3920,19 +3962,29 @@ function setScrollDown() {
     element.scrollTop = element.scrollHeight + 10000;
 }
 
-function shouldAutoStart() {
+function shouldAutoStart(resumed) {
     try {
         configuration = defaultConfig();
         loadConfig();
     } catch {
         return false;
     }
+    if (resumed) {
+        return true;
+    }
     // Un lien vers un message précis (#post_...) reste en affichage classique
-    return configuration["auto_start"] === true && !isAutoStartOff() && !location.hash.startsWith("#post_");
+    return configuration["auto_start"] === true && !hasTopicFlag(autoStartOffKey) && !location.hash.startsWith("#post_");
 }
 
 function autoStart() {
-    if (!shouldAutoStart()) {
+    // Pas de bouton JVChat : ce n'est pas un topic (page de vérification Cloudflare, erreur...)
+    if (!document.querySelector(".btn-jvchat")) {
+        return;
+    }
+    // Rechargement demandé depuis JVChat : on le relance, une seule fois
+    let resumed = hasTopicFlag(resumeKey);
+    setTopicFlag(resumeKey, false);
+    if (!shouldAutoStart(resumed)) {
         return;
     }
 

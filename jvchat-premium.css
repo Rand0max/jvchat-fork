@@ -123,17 +123,23 @@ body,
   max-height: 100vh !important;
   height: 100% !important;
 }
-/* First .container__main: messages (grows, scrolls internally) */
+/* First .container__main: messages (grows, scrolls internally).
+   Sous 1000 px, JVC ajoute des marges laterales a ce conteneur et les compense par des marges
+   negatives sur la liste : on annule les deux pour que les messages occupent toute la colonne. */
 #forum-main-col > .container__main:has(#listMessages) {
   grid-row: 2 !important;
   min-height: 0 !important;
   overflow: hidden !important;
   display: block !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
 }
 #forum-main-col > .container__main:has(#listMessages) > #listMessages {
   height: 100% !important;
   min-height: 0 !important;
   overflow: hidden !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
 }
 #forum-main-col > .container__main:has(#listMessages) #jvchat-main {
   height: 100% !important;
@@ -662,7 +668,10 @@ label {
   }
 }
 
+/* flow-root : la barre contient son flottant. Sinon, quand pseudo, icones et date ne tiennent pas
+   sur une ligne, le flottant deborde sur le message et comprime tout son texte a cote de lui. */
 .jvchat-toolbar {
+  display: flow-root;
   margin: 0 0 0.3rem 0;
 }
 
@@ -676,6 +685,8 @@ label {
 
 .jvchat-tooltip {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   float: right;
   color: gray;
 }
@@ -998,10 +1009,23 @@ hr.jvchat-ruler:first-of-type {
   cursor: default;
 }
 
-/* Pleine largeur : le libelle du mode turbo est positionne en absolu dans son label */
+/* Interrupteur et libelle cote a cote dans le flux : sur une barre etroite, le libelle passe a la
+   ligne sans recouvrir la section suivante */
 #jvchat-refresh #jvchat-turbo {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
   margin-top: 0.6rem;
+}
+
+#jvchat-refresh #jvchat-turbo i {
+  flex: 0 0 auto;
+  margin-right: 0;
+}
+
+#jvchat-refresh #jvchat-turbo-span {
+  position: static;
+  margin-top: 0;
 }
 
 #jvchat-quit-bloc {
@@ -1380,6 +1404,25 @@ body.jvchat-resizing {
   cursor: pointer;
   filter: alpha(opacity=50);
   opacity: 0.5;
+}
+
+/* Bouton d'action dans une alerte (rechargement apres une verification Cloudflare) */
+.jvchat-alert-reload {
+  display: block;
+  margin-top: 0.5rem;
+  padding: 0.3rem 0.8rem;
+  border: 0.0625rem solid currentColor;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.jvchat-alert-reload:hover,
+.jvchat-alert-reload:focus-visible {
+  background: rgba(0, 0, 0, 0.12);
 }
 
 #jvchat-leftbar-config-open::before {

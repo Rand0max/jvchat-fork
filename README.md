@@ -14,9 +14,16 @@
 
 ### Mainteneur : **Rand0max**
 
-### Dernière version : **0.4.1 - 14/12/2026**
+### Dernière version : **0.4.2 - 14/12/2026**
 
 ## Changelog
+
+### 0.4.2 — 14/12/2026
+- Mobile / colonne étroite : le texte d'un message n'est plus comprimé sur quelques pixels quand le pseudo, les icônes et la date ne tiennent pas sur une ligne (ils passent désormais sur deux lignes)
+- Mobile / tablette : le fil occupe toute la largeur disponible, la barre de défilement est de nouveau collée au bord droit
+- Barre latérale étroite : le libellé « Mode Turbo » ne chevauche plus la section suivante
+- Vérification Cloudflare (erreur 403) : message explicite avec un bouton « Recharger la page », qui relance JVChat au retour ; nouvel essai chaque minute en attendant, y compris en mode turbo
+- Activation automatique : plus d'erreur sur une page qui n'est pas un topic (page de vérification Cloudflare)
 
 ### 0.4.1 — 14/12/2026
 - État de l'actualisation mieux mis en valeur : section « Actualisation » dédiée dans la barre latérale, regroupant le compte à rebours, le bouton « Actualiser » et le mode turbo
