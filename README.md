@@ -14,9 +14,13 @@
 
 ### Mainteneur : **Rand0max**
 
-### Dernière version : **0.3.0 - 12/12/2026**
+### Dernière version : **0.3.1 - 14/12/2026**
 
 ## Changelog
+
+### 0.3.1 — 14/12/2026
+- Citations imbriquées : elles restaient tronquées à une ligne, le bouton « Voir la citation » fonctionne de nouveau
+- Bouton « Signaler » : il ouvre le message en vue classique dans un nouvel onglet, d'où le signalement peut être fait
 
 ### 0.3.0 — 12/12/2026
 - Support du nouveau header JVC (novembre 2026) : masquage du bandeau et de la barre de liens, détection du compte connecté et des compteurs MP / notifications (le formulaire de réponse est de nouveau affiché)

@@ -4,7 +4,7 @@
 // @author       Blaff & Rand0max
 // @namespace    JVChatPremium
 // @license      MIT
-// @version      0.3.0
+// @version      0.3.1
 // @match        http://*.jeuxvideo.com/forums/42-*
 // @match        https://*.jeuxvideo.com/forums/42-*
 // @match        http://*.jeuxvideo.com/forums/1-*
@@ -504,7 +504,18 @@ function getLastPage(document) {
     return 1;
 }
 
-function parseMessage(elem) {
+function indexPayloadMessages(payload) {
+    let byId = {};
+    let list = payload && Array.isArray(payload.listMessage) ? payload.listMessage : [];
+    for (let message of list) {
+        if (message && message.id !== undefined) {
+            byId[message.id] = message;
+        }
+    }
+    return byId;
+}
+
+function parseMessage(elem, payloadMessages) {
     // New JVC structure: div.messageUser#message-XXXXXXX
     let isNewStructure = elem.classList.contains("messageUser");
 
@@ -535,13 +546,13 @@ function parseMessage(elem) {
             if (match) edited = match[1];
         }
 
+        // Le signalement natif est une fenêtre modale gérée par le site, non reproductible ici : le
+        // bouton ouvre le message en vue classique. Il n'apparaît que si JVC autorise le signalement
+        // de ce message (action "report" du payload).
         let signalerHTML = "";
-        let signalElem = elem.querySelector('.messageUser__action[title="Faire un signalement"]');
-        if (signalElem) {
-            let jvChatSignalElem = signalElem.cloneNode(true);
-            jvChatSignalElem.classList.toggle("jvchat-picto", true);
-            jvChatSignalElem.classList.add("jvchat-signal");
-            signalerHTML = jvChatSignalElem.outerHTML;
+        let payloadMessage = payloadMessages ? payloadMessages[id] : undefined;
+        if (payloadMessage && payloadMessage.actions && payloadMessage.actions.report) {
+            signalerHTML = `<a class="jvchat-picto jvchat-signal" href="https://www.jeuxvideo.com/forums/message/${id}" target="_blank" rel="noopener" title="Signaler (ouvre le message dans un nouvel onglet)"></a>`;
         }
 
         return {
@@ -733,12 +744,22 @@ function fixMessage(elem) {
         if (!src) continue;
         lazy.setAttribute("src", src);
     }
-    // New structure: blockquote.message__blockquote > blockquote.message__blockquote
     let togglableQuotes = Array.from(elem.querySelectorAll("blockquote > blockquote"));
-    if (togglableQuotes.length === 0) {
-        togglableQuotes = Array.from(elem.querySelectorAll(".text-enrichi-forum > blockquote > blockquote"));
-    }
     for (let togglableQuote of togglableQuotes) {
+        if (togglableQuote.classList.contains("message__blockquote")) {
+            // Nouvelle structure : le CSS de JVC replie les citations de 2e niveau. Le bouton qui les
+            // déplie est ajouté par React sur le site, il est donc absent du HTML reçu par JVChat.
+            let grandParent = togglableQuote.parentElement.parentElement;
+            let isSecondLevel = !(grandParent && grandParent.closest("blockquote"));
+            if (isSecondLevel && !togglableQuote.querySelector(":scope > .message__collapsedQuote")) {
+                let collapseButton = document.createElement("button");
+                collapseButton.type = "button";
+                collapseButton.classList.add("message__collapsedQuote");
+                togglableQuote.insertBefore(collapseButton, togglableQuote.firstChild);
+            }
+            continue;
+        }
+        // Ancienne structure
         let toggleButton = document.createElement("div");
         toggleButton.classList.add("nested-quote-toggle-box");
         togglableQuote.insertBefore(toggleButton, togglableQuote.firstChild);
@@ -2013,13 +2034,14 @@ function makeFormData(dict) {
     return formData;
 }
 
-function getMessages(document) {
+function getMessages(document, payload) {
     // New structure: div.messageUser#message-XXXXXXX
     let blocMessages = document.querySelectorAll(".messageUser.js-hybrid-component, .bloc-message-forum");
+    let payloadMessages = indexPayloadMessages(payload);
     let messages = [];
     for (let bloc of blocMessages) {
         if (bloc.children.length === 0) continue; // Bloc blacklist sans DOM : évite un crash dans parseMessage
-        messages.push(parseMessage(bloc));
+        messages.push(parseMessage(bloc, payloadMessages));
     }
     return messages;
 }
@@ -2958,10 +2980,11 @@ function checkEdited() {
 
     function onSuccess(res) {
         let newMessages = [];
+        let payloadMessages = indexPayloadMessages(getPayload(res));
         let edited = res.querySelectorAll(".messageUser__dateEdit, .info-edition-msg");
         for (let msg of edited) {
             let bloc = msg.closest(".messageUser, .bloc-message-forum");
-            newMessages.push(parseMessage(bloc));
+            newMessages.push(parseMessage(bloc, payloadMessages));
         }
         addMessages(newMessages, true, timestamp, false);
         findDeletedMessages(res, timestamp);
@@ -3116,7 +3139,7 @@ function parsePage(res, requestTimestamp) {
         freshPayload = payload;
     }
 
-    let messages = getMessages(res);
+    let messages = getMessages(res, payload);
     addMessages(messages, false, requestTimestamp, false);
 
     let user = parseUserInfo(res);
@@ -3506,9 +3529,22 @@ function dontScrollOnExpand(event) {
 
     let classes = target.classList;
 
-    if (classes.contains("nested-quote-toggle-box")) {
+    if (classes.contains("message__collapsedQuote")) {
+        let blockQuote = target.closest("blockquote");
+        if (!blockQuote) {
+            return;
+        }
         let isDown = isScrollDown();
+        blockQuote.classList.toggle("message__blockquote--visible");
+        if (isDown) {
+            setScrollDown();
+        }
+    } else if (classes.contains("nested-quote-toggle-box")) {
         let blockQuote = target.closest(".blockquote-jv");
+        if (!blockQuote) {
+            return;
+        }
+        let isDown = isScrollDown();
         let visible = blockQuote.getAttribute("data-visible");
         let value = visible === "1" ? "" : "1";
         blockQuote.setAttribute('data-visible', value);
