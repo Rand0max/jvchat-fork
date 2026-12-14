@@ -803,7 +803,7 @@ hr.jvchat-ruler:first-of-type {
   position: relative !important;
 }
 
-/* Nouvelle structure : le bouton reste dans le flux pour occuper la hauteur de la citation repliée */
+/* Nouvelle structure : le bouton reste dans le flux pour occuper la hauteur de la citation repliee */
 .jvchat-content .message__collapsedQuote {
   display: block;
   width: 100%;
@@ -1072,7 +1072,7 @@ hr.jvchat-ruler:first-of-type {
 #jvchat-leftbar > .panel-jv-forum {
   height: 100%;
   overflow-y: auto;
-  /* Barre latérale toujours sombre, y compris avec le thème clair de JVC */
+  /* Barre laterale toujours sombre, y compris avec le theme clair de JVC */
   color-scheme: dark;
 }
 
