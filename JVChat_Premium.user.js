@@ -269,7 +269,8 @@ function getTopicLocked(elem) {
     try {
         let payload = getForumPayload();
         if (payload && payload.forum && payload.forum.isForumReadOnly) {
-            let reason = payload.forum.lockReason || "raison inconnue";
+            // lockReason est un tableau, vide quand aucune raison n'est donnée
+            let reason = [].concat(payload.forum.lockReason || []).join(" ").trim() || "raison inconnue";
             return `Le topic a été verrouillé pour la raison suivante : "${reason}"`;
         }
     } catch { /* ignore */ }
@@ -3265,10 +3266,14 @@ function setUser(document, user) {
 
     if ((userConnected === undefined && isConnected) || (userConnected !== undefined && isConnected !== userConnected)) {
         document.getElementById("jvchat-profil").classList.toggle("jvchat-hide");
-        let isDown = isScrollDown();
-        document.getElementById("bloc-formulaire-forum").classList.toggle("jvchat-hide");
-        if (isDown) {
-            setScrollDown();
+        // Pas de formulaire de réponse sur un topic verrouillé
+        let form = document.getElementById("bloc-formulaire-forum");
+        if (form) {
+            let isDown = isScrollDown();
+            form.classList.toggle("jvchat-hide");
+            if (isDown) {
+                setScrollDown();
+            }
         }
     }
 

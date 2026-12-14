@@ -28,7 +28,7 @@
 - Thème : JVChat suit le thème clair / sombre de JVC
 - Pseudos des modérateurs et administrateurs en couleur, stickers animés au survol
 - Affichage mobile corrigé : texte des messages et largeur du fil
-- Corrections : citations imbriquées, bouton « Signaler », suivi des nouveaux messages, vérification Cloudflare (erreur 403)
+- Corrections : citations imbriquées, bouton « Signaler », suivi des nouveaux messages, topics verrouillés, vérification Cloudflare (erreur 403)
 
 ### 0.3.0 — 12/12/2026
 - Support du nouveau header JVC (novembre 2026) : masquage du bandeau et de la barre de liens, détection du compte connecté et des compteurs MP / notifications (le formulaire de réponse est de nouveau affiché)
