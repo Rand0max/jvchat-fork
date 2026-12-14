@@ -14,9 +14,14 @@
 
 ### Mainteneur : **Rand0max**
 
-### Dernière version : **0.4.0 - 14/12/2026**
+### Dernière version : **0.4.1 - 14/12/2026**
 
 ## Changelog
+
+### 0.4.1 — 14/12/2026
+- État de l'actualisation mieux mis en valeur : section « Actualisation » dédiée dans la barre latérale, regroupant le compte à rebours, le bouton « Actualiser » et le mode turbo
+- Barre latérale redimensionnable : glisser son bord droit, à la souris ou au doigt (double-clic pour revenir à la largeur par défaut) ; la largeur est mémorisée
+- Correction : le fil pouvait cesser de suivre les nouveaux messages avec un zoom du navigateur ou un écran haute densité
 
 ### 0.4.0 — 14/12/2026
 - État de l'actualisation dans la barre latérale : compte à rebours avant la prochaine actualisation et bouton « Actualiser »

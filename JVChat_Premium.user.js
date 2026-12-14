@@ -4,7 +4,7 @@
 // @author       Blaff & Rand0max
 // @namespace    JVChatPremium
 // @license      MIT
-// @version      0.4.0
+// @version      0.4.1
 // @match        http://*.jeuxvideo.com/forums/42-*
 // @match        https://*.jeuxvideo.com/forums/42-*
 // @match        http://*.jeuxvideo.com/forums/1-*
@@ -131,6 +131,7 @@ function defaultConfig() {
         default_reduced: false,
         turbo_delay: 500,
         max_width: 100,
+        sidebar_width: 0,
         hide_alerts: false,
         play_sound: false,
         load_images: false,
@@ -894,16 +895,19 @@ function getPanelHtml() {
                         <div><strong><a title="Ouvrir le topic" id="jvchat-topic-title"></a></strong></div>
                         <span id="jvchat-topic-nb-connected"></span>
                         <span id="jvchat-topic-nb-messages"></span>
-                        <div id="jvchat-refresh">
-                            <span id="jvchat-refresh-status"></span>
-                            <button id="jvchat-refresh-button" type="button" title="Actualiser maintenant" aria-label="Actualiser maintenant">↻</button>
-                        </div>
-                        <label id="jvchat-turbo" title="Actualise la liste des messages plus rapidement">
-                            <input id="jvchat-turbo-checkbox" type="checkbox">
-                            <i></i>
-                            <span id="jvchat-turbo-span">Mode Turbo</span>
-                        </label>
                     </div>
+                </div>
+                <div id='jvchat-refresh'>
+                    <h4 class='titre-info-fofo'>Actualisation</h4>
+                    <div id="jvchat-refresh-row">
+                        <span id="jvchat-refresh-status"></span>
+                        <button id="jvchat-refresh-button" type="button" title="Actualiser maintenant" aria-label="Actualiser maintenant">↻</button>
+                    </div>
+                    <label id="jvchat-turbo" title="Actualise la liste des messages plus rapidement">
+                        <input id="jvchat-turbo-checkbox" type="checkbox">
+                        <i></i>
+                        <span id="jvchat-turbo-span">Mode Turbo</span>
+                    </label>
                 </div>
                 <div id='jvchat-forum'>
                     <h4 class='titre-info-fofo'>Forum</h4>
@@ -1000,6 +1004,7 @@ function getPanelHtml() {
             </div>
         </div>
     </div>
+    <div id="jvchat-leftbar-resizer" title="Glisser pour ajuster la largeur de la barre latérale (double-clic : largeur par défaut)"></div>
 </div>
 `;
     return panelHtml;
@@ -1151,6 +1156,9 @@ function clearPage(document) {
     document.getElementById("jvchat-max-width-range").addEventListener("input", tryCatch(changeMaxWidthOption));
     adjustMaxWidth(configuration["max_width"]);
 
+    initSidebarResizer();
+    applySidebarWidth(Number(configuration["sidebar_width"]) || 0);
+
     let favs = Array.from(document.querySelectorAll("link[rel='icon'], link[rel='shortcut icon']"));
     for (let fav of favs) {
         fav.parentElement.removeChild(fav);
@@ -1172,6 +1180,83 @@ function clearPage(document) {
             resumeUpdatesWhenVisible();
         }
     });
+}
+
+function getSidebarWidthBounds() {
+    // Mêmes bornes que dans la feuille de style : la zone des messages garde au moins 240 px
+    let min = 150;
+    return { min: min, max: Math.max(min, window.innerWidth - 240) };
+}
+
+function applySidebarWidth(width) {
+    // 0 : largeur par défaut, qui s'adapte à la fenêtre
+    let leftbar = document.getElementById("jvchat-leftbar");
+    let isDown = isScrollDown();
+    if (width > 0) {
+        leftbar.style.setProperty("--jvchat-leftbar-width", `${width}px`);
+    } else {
+        leftbar.style.removeProperty("--jvchat-leftbar-width");
+    }
+    leftbar.classList.toggle("jvchat-leftbar-resized", width > 0);
+    if (isDown) {
+        setScrollDown();
+    }
+}
+
+function initSidebarResizer() {
+    let leftbar = document.getElementById("jvchat-leftbar");
+    let resizer = document.getElementById("jvchat-leftbar-resizer");
+    let drag = undefined;
+
+    // Évènements "pointer" : un seul code pour la souris, le tactile et le stylet
+    const onMove = tryCatch(function sidebarResizeMove(event) {
+        if (!drag || event.pointerId !== drag.pointerId) {
+            return;
+        }
+        let bounds = getSidebarWidthBounds();
+        let width = Math.round(event.clientX - drag.grabOffset - leftbar.getBoundingClientRect().left);
+        drag.width = Math.min(bounds.max, Math.max(bounds.min, width));
+        applySidebarWidth(drag.width);
+    });
+
+    const onEnd = tryCatch(function sidebarResizeEnd(event) {
+        if (!drag || event.pointerId !== drag.pointerId) {
+            return;
+        }
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onEnd);
+        document.removeEventListener("pointercancel", onEnd);
+        document.body.classList.remove("jvchat-resizing");
+        // Un simple clic sans déplacement ne change rien
+        if (drag.width !== undefined) {
+            configuration["sidebar_width"] = drag.width;
+            saveConfig();
+        }
+        drag = undefined;
+    });
+
+    resizer.addEventListener("pointerdown", tryCatch(function sidebarResizeStart(event) {
+        if (drag || (event.pointerType === "mouse" && event.button !== 0)) {
+            return;
+        }
+        event.preventDefault();
+        // L'écart entre le pointeur et le bord de la barre est conservé pendant le glissement
+        drag = { pointerId: event.pointerId, grabOffset: event.clientX - leftbar.getBoundingClientRect().right, width: undefined };
+        try {
+            // Sans capture, le glissement s'interromprait au survol d'un lecteur vidéo intégré (iframe)
+            resizer.setPointerCapture(event.pointerId);
+        } catch { /* capture indisponible : les écouteurs du document suffisent */ }
+        document.body.classList.add("jvchat-resizing");
+        document.addEventListener("pointermove", onMove);
+        document.addEventListener("pointerup", onEnd);
+        document.addEventListener("pointercancel", onEnd);
+    }));
+
+    resizer.addEventListener("dblclick", tryCatch(function sidebarResizeReset() {
+        configuration["sidebar_width"] = 0;
+        saveConfig();
+        applySidebarWidth(0);
+    }));
 }
 
 function toggleSidebar(event) {
@@ -1228,13 +1313,13 @@ function updateRefreshStatus() {
     }
     let now = getTimestamp();
     let seconds = Math.ceil((nextUpdateTimestamp - now) / 1000);
-    let text = "Actualisation…";
+    let text = "En cours…";
     if (now < rateLimitedUntil) {
         text = `En pause : reprise dans ${formatDelay(rateLimitedUntil - now)}`;
     } else if (!fetchingMessages && turboActivated) {
-        text = "Actualisation en continu";
+        text = "En continu";
     } else if (!fetchingMessages && seconds > 0) {
-        text = `Actualisation dans ${seconds} s`;
+        text = `Prochaine dans ${seconds} s`;
     }
     if (status.textContent !== text) {
         status.textContent = text;
@@ -3825,7 +3910,9 @@ function dontScrollOnExpand(event) {
 
 function isScrollDown() {
     let element = document.getElementById("jvchat-main");
-    return element.clientHeight + Math.floor(element.scrollTop) >= element.scrollHeight - 1;
+    // Le navigateur arrondit le défilement au pixel physique : avec un zoom ou un écran où 1 px CSS ne
+    // vaut pas 1 px physique, la position la plus basse peut rester à plus d'un pixel du bas.
+    return element.scrollHeight - element.clientHeight - element.scrollTop <= 4;
 }
 
 function setScrollDown() {
