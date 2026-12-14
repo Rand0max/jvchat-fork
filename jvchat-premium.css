@@ -683,6 +683,15 @@ label {
   line-height: 1.1;
 }
 
+/* Memes couleurs que sur le site pour les pseudos des administrateurs et des moderateurs */
+.jvchat-author-admin {
+  color: var(--jv-admin-color, #c60000);
+}
+
+.jvchat-author-moderator {
+  color: var(--jv-modo-color, #45bb2a);
+}
+
 .jvchat-tooltip {
   display: flex;
   flex-wrap: wrap;
@@ -874,7 +883,10 @@ hr.jvchat-ruler:first-of-type {
   display: inline-block;
 }
 
+/* Hauteur fixe, y compris pour les stickers du site (.message__sticker) : sans hauteur reservee,
+   l'image decale le fil en se chargeant et il ne suit plus les nouveaux messages */
 .jvchat-content .img-stickers,
+.jvchat-content .message__sticker,
 .jvchat-content .message__urlImgSticker {
   max-height: 39px;
   min-height: 39px;
@@ -1075,6 +1087,47 @@ hr.jvchat-ruler:first-of-type {
   padding: 0.35rem 0.875rem;
   display: flex;
   flex-direction: column;
+}
+
+/* Messages precedents, en tete du fil. Tant que le fil ne remplit pas la zone, il reste cale en
+   bas : c'est ce bloc qui prend la marge automatique, a la place du premier separateur. */
+#jvchat-history {
+  flex-shrink: 0;
+  margin-top: auto;
+  padding: 0.25rem 0 0.6rem;
+  text-align: center;
+}
+
+#jvchat-history:not(.jvchat-hide) + hr.jvchat-ruler {
+  margin-top: 0;
+}
+
+#jvchat-history-button {
+  padding: 0.25rem 0.9rem;
+  border: 0.0625rem solid var(--jv-input-border-color, #8a8a8a);
+  border-radius: 1rem;
+  background: transparent;
+  color: var(--jv-text-muted-color, gray);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+#jvchat-history-button:not(:disabled):hover,
+#jvchat-history-button:not(:disabled):focus-visible {
+  border-color: var(--jv-bg-secondary, #da460b);
+  color: var(--jv-bg-secondary, #da460b);
+}
+
+#jvchat-history-button:disabled {
+  cursor: default;
+}
+
+/* Debut du topic : simple mention, sans bouton */
+.jvchat-history-start #jvchat-history-button {
+  border-color: transparent;
+  font-weight: 400;
 }
 
 .jvchat-messages-container {

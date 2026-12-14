@@ -4,7 +4,7 @@
 // @author       Blaff & Rand0max
 // @namespace    JVChatPremium
 // @license      MIT
-// @version      0.4.2
+// @version      0.4.0
 // @match        http://*.jeuxvideo.com/forums/42-*
 // @match        https://*.jeuxvideo.com/forums/42-*
 // @match        http://*.jeuxvideo.com/forums/1-*
@@ -31,7 +31,8 @@ fonctionnalités.
 
 Pour cela, il suffit d'écouter l'évènement "jvchat:newmessage". Celui-ci est émis chaque fois
 qu'un novueau message est ajouté, il contient l'identifiant dudit message à récupérer dans le DOM
-via le data-attribut "jvchat-id".
+via le data-attribut "jvchat-id". L'attribut event.detail.isHistory est mis à "true" quand il s'agit
+d'un message précédent, chargé en remontant le fil.
 
 Il existe aussi l'évènement "jvchat:activation" qui est émis une seule fois : à l'initialisation
 lorsque le topic pass en mode "JVChat" après appui sur le bouton.
@@ -89,6 +90,17 @@ let rateLimitMaxCooldown = 600000;
 let nextUpdateTimestamp = 0;
 let manualRefreshMinDelay = 3000;
 let unseenMessages = 0;
+let maxDisplayedMessages = 100;
+// Messages précédents : prochaine page antérieure à charger (undefined tant que le fil n'est pas
+// initialisé, 0 quand le début du topic est affiché)
+let nextHistoryPage = undefined;
+let historyLoading = false;
+let historyFailed = false;
+let lastHistoryTimestamp = 0;
+let historyMinDelay = 3000;
+let historyScrollThreshold = 200;
+let lastMainScrollTop = 0;
+let urlToHistory = undefined;
 let editReturnFocus = false;
 let autoStartDelay = 300;
 let isLocked = false;
@@ -523,6 +535,21 @@ function indexPayloadMessages(payload) {
     return byId;
 }
 
+// Rôle de l'auteur ("admin", "moderator" ou "") : JVC le porte par une classe sur le pseudo
+function getAuthorRole(elem) {
+    if (!elem) {
+        return "";
+    }
+    let classes = elem.classList;
+    if (classes.contains("messageUser__label--admin") || classes.contains("text-admin")) {
+        return "admin";
+    }
+    if (classes.contains("messageUser__label--moderator") || classes.contains("text-modo")) {
+        return "moderator";
+    }
+    return "";
+}
+
 function parseMessage(elem, payloadMessages) {
     // New JVC structure: div.messageUser#message-XXXXXXX
     let isNewStructure = elem.classList.contains("messageUser");
@@ -530,6 +557,7 @@ function parseMessage(elem, payloadMessages) {
     if (isNewStructure) {
         let authorElem = elem.querySelector(".messageUser__label");
         let author = authorElem ? authorElem.textContent.trim() : "";
+        let role = getAuthorRole(authorElem);
 
         let blacklisted = false;
 
@@ -563,9 +591,13 @@ function parseMessage(elem, payloadMessages) {
         if (payloadMessage && payloadMessage.actions && payloadMessage.actions.report) {
             signalerHTML = `<a class="jvchat-picto jvchat-signal" href="https://www.jeuxvideo.com/forums/message/${id}#post_${id}" target="_blank" rel="noopener" title="Signaler (ouvre le message dans un nouvel onglet)"></a>`;
         }
+        if (role === "" && payloadMessage && ["admin", "moderator"].includes(payloadMessage.publishedAuthorRole)) {
+            role = payloadMessage.publishedAuthorRole;
+        }
 
         return {
             author: author,
+            role: role,
             dateString: date,
             date: parseDate(date),
             avatar: avatar,
@@ -582,6 +614,7 @@ function parseMessage(elem, payloadMessages) {
     let conteneur = conteneurs[conteneurs.length - 1];
 
     let author = conteneur.getElementsByClassName("bloc-pseudo-msg")[0].textContent.trim();
+    let role = getAuthorRole(conteneur.getElementsByClassName("bloc-pseudo-msg")[0]);
 
     let blacklisted = conteneurs[0].classList.contains("conteneur-message-blacklist");
 
@@ -617,6 +650,7 @@ function parseMessage(elem, payloadMessages) {
 
     return {
         author: author,
+        role: role,
         dateString: date,
         date: parseDate(date),
         avatar: avatar,
@@ -1052,7 +1086,7 @@ function clearPage(document) {
     let messagesContainer = document.getElementById("listMessages")
         || document.getElementsByClassName("conteneur-messages-pagi")[0];
     if (messagesContainer) {
-        messagesContainer.insertAdjacentHTML("afterbegin", "<div id='jvchat-main'><hr class='jvchat-ruler'></div><button id='jvchat-new-messages' class='jvchat-hide' type='button'></button>");
+        messagesContainer.insertAdjacentHTML("afterbegin", "<div id='jvchat-main'><div id='jvchat-history' class='jvchat-hide'><button id='jvchat-history-button' type='button'></button></div><hr class='jvchat-ruler'></div><button id='jvchat-new-messages' class='jvchat-hide' type='button'></button>");
         messagesContainer.classList.add("jvchat-messages-container");
     }
     document.getElementById("forum-main-col").insertAdjacentHTML("afterbegin", "<div id='jvchat-alerts'><div id='jvchat-fixed-alert' class='jvchat-hide'><div class='alert-row'></div></div><div id='jvchat-turbo-warning' class='jvchat-hide'><button class='close jvchat-alert-hide' aria-hidden='true' data-dismiss='alert' type='button'>×</button><div class='alert-row'></div></div><div id='jvchat-degraded-refresh-warning' class='jvchat-hide'><div class='alert-row'></div></div></div>");
@@ -1098,6 +1132,11 @@ function clearPage(document) {
 
     document.getElementById("jvchat-main").addEventListener("click", tryCatch(dontScrollOnExpand));
     document.getElementById("jvchat-main").addEventListener("scroll", tryCatch(hideNewMessagesPillAtBottom));
+    document.getElementById("jvchat-main").addEventListener("scroll", tryCatch(loadHistoryOnScrollUp));
+    document.getElementById("jvchat-main").addEventListener("wheel", tryCatch(loadHistoryOnWheelUp), { passive: true });
+    document.getElementById("jvchat-main").addEventListener("pointerover", tryCatch(animateSticker));
+    document.getElementById("jvchat-main").addEventListener("mouseover", tryCatch(animateSticker));
+    document.getElementById("jvchat-history-button").addEventListener("click", tryCatch(requestPreviousMessages));
     document.getElementById("jvchat-new-messages").addEventListener("click", tryCatch(showNewMessages));
 
     document.getElementById("jvchat-alerts").addEventListener("click", tryCatch(closeAlert));
@@ -1326,6 +1365,7 @@ function updateRefreshStatus() {
         status.textContent = text;
     }
     document.getElementById("jvchat-refresh-button").disabled = !canRefreshManually();
+    updateHistoryLoader();
 }
 
 function updateNewMessagesPill() {
@@ -1348,6 +1388,187 @@ function showNewMessages() {
     setScrollDown();
     unseenMessages = 0;
     updateNewMessagesPill();
+}
+
+function updateHistoryLoader() {
+    let loader = document.getElementById("jvchat-history");
+    if (!loader) {
+        return;
+    }
+    let hasMore = nextHistoryPage >= 1;
+    let paused = getTimestamp() < rateLimitedUntil;
+    let text = "Début du topic";
+    if (hasMore && historyLoading) {
+        text = "Chargement…";
+    } else if (hasMore && paused) {
+        text = "Messages précédents en pause";
+    } else if (hasMore) {
+        text = historyFailed ? "Réessayer le chargement" : "Messages précédents ↑";
+    }
+    let button = document.getElementById("jvchat-history-button");
+    if (button.textContent !== text) {
+        button.textContent = text;
+    }
+    button.disabled = !hasMore || historyLoading || paused;
+    loader.classList.toggle("jvchat-history-start", !hasMore);
+    loader.classList.toggle("jvchat-hide", nextHistoryPage === undefined);
+}
+
+function requestPreviousMessages() {
+    let now = getTimestamp();
+    if (historyLoading || !(nextHistoryPage >= 1) || now < rateLimitedUntil) {
+        return;
+    }
+    historyLoading = true;
+    historyFailed = false;
+    updateHistoryLoader();
+    // Comme pour le bouton « Actualiser », un délai minimal entre deux pages demandées évite de
+    // déclencher une erreur 429 ; les requêtes rapides ne sont limitées qu'entre elles
+    let last = lastHistoryTimestamp;
+    if (!isFastTransportActive() && !turboActivated) {
+        last = Math.max(last, lastUpdateTimestamp);
+    }
+    setTimeout(tryCatch(loadPreviousMessages), Math.max(0, last + historyMinDelay - now));
+}
+
+function loadPreviousMessages() {
+    let page = nextHistoryPage;
+    let timestamp = getTimestamp();
+
+    function finish(failed) {
+        historyLoading = false;
+        historyFailed = failed;
+        updateHistoryLoader();
+    }
+
+    if (!(page >= 1)) {
+        finish(false);
+        return;
+    }
+
+    function onSuccess(res) {
+        // Le fil a été raccourci entre-temps : cette page ne précède plus le premier message affiché
+        if (page !== nextHistoryPage) {
+            finish(false);
+            return;
+        }
+        if (getTopicError(res) !== undefined) {
+            finish(true);
+            return;
+        }
+        let added = addPreviousMessages(getMessages(res, getPayload(res)), timestamp);
+        nextHistoryPage = page - 1;
+        finish(false);
+        if (added === 0) {
+            // Page déjà affichée en entier : on passe à la précédente
+            requestPreviousMessages();
+        }
+    }
+
+    function onError(_, code, details) {
+        if (code === 429) {
+            setRateLimited(details && details.retryAfter);
+        } else if (details && details.challenge) {
+            setChallenged();
+        }
+        finish(true);
+    }
+
+    function onTimeout() {
+        finish(true);
+    }
+
+    lastHistoryTimestamp = timestamp;
+    urlToHistory.page = page;
+    request("GET", buildURL(urlToHistory), onSuccess, onError, onTimeout, undefined, false, 20000);
+}
+
+function addPreviousMessages(messages, requestTimestamp) {
+    let main = document.getElementById("jvchat-main");
+    // Seuls les messages antérieurs au premier message affiché sont repris : la page peut être
+    // déjà affichée en partie
+    let previous = [];
+    for (let message of messages) {
+        if (main.querySelector(`.jvchat-message[jvchat-id="${message.id}"]`)) {
+            break;
+        }
+        if (!message.blacklisted) {
+            previous.push(message);
+        }
+    }
+    if (previous.length === 0) {
+        return 0;
+    }
+
+    let toInsert = "";
+    for (let message of previous) {
+        toInsert += makeMessage(message);
+        lastEditionTime[message.id] = [requestTimestamp, message.edited, false];
+    }
+    firstMessageId = previous[0].id;
+    firstMessageDate = previous[0].date;
+
+    // Le fil reste sur le message qui était affiché : la hauteur ajoutée au-dessus est compensée
+    let height = main.scrollHeight;
+    let top = main.scrollTop;
+    let firstBloc = main.getElementsByClassName("jvchat-bloc-message")[0];
+    if (firstBloc) {
+        firstBloc.insertAdjacentHTML("beforebegin", toInsert);
+    } else {
+        main.insertAdjacentHTML("beforeend", toInsert);
+    }
+    main.scrollTop = top + main.scrollHeight - height;
+
+    for (let message of previous) {
+        buildQuoteEvent(message.id);
+        let event = new CustomEvent('jvchat:newmessage', { 'detail': { id: message.id, isEdit: false, isHistory: true } });
+        dispatchEvent(event);
+    }
+    return previous.length;
+}
+
+// Les messages les plus anciens viennent d'être retirés du fil : ils redeviennent des messages
+// précédents, à recharger à partir de la page du premier message encore affiché
+function resetHistoryStart(lastRemoved) {
+    let first = document.querySelector("#jvchat-main .jvchat-message");
+    if (!first) {
+        return;
+    }
+    firstMessageId = parseInt(first.getAttribute("jvchat-id"));
+    firstMessageDate = parseDate(first.querySelector(".jvchat-date").getAttribute("to-quote"));
+    let page = parseInt(first.getAttribute("jvchat-page"));
+    if (!isNaN(page)) {
+        let pageCut = lastRemoved.getAttribute("jvchat-page") === first.getAttribute("jvchat-page");
+        nextHistoryPage = pageCut ? page : page - 1;
+    }
+    historyFailed = false;
+    updateHistoryLoader();
+}
+
+function loadHistoryOnScrollUp() {
+    let top = document.getElementById("jvchat-main").scrollTop;
+    let scrolledUp = top < lastMainScrollTop;
+    lastMainScrollTop = top;
+    // Seul un défilement vers le haut compte : dans un fil court, l'arrivée d'un message ne doit rien charger
+    if (scrolledUp && top <= historyScrollThreshold) {
+        requestPreviousMessages();
+    }
+}
+
+function loadHistoryOnWheelUp(event) {
+    // En haut du fil (ou si le fil ne défile pas), la molette ne produit plus d'évènement de défilement
+    if (event.deltaY < 0 && document.getElementById("jvchat-main").scrollTop <= historyScrollThreshold) {
+        requestPreviousMessages();
+    }
+}
+
+// Comme sur le site, un sticker s'anime au survol : JVC en sert une version fixe (/p/st/) et une
+// version animée (/p/)
+function animateSticker(event) {
+    let target = event.target;
+    if (target && target.tagName === "IMG" && target.src.includes("/stickers/p/st/")) {
+        target.src = target.src.replace("/stickers/p/st/", "/stickers/p/");
+    }
 }
 
 function getTopicKey() {
@@ -2390,10 +2611,13 @@ function getMessages(document, payload) {
     // New structure: div.messageUser#message-XXXXXXX
     let blocMessages = document.querySelectorAll(".messageUser.js-hybrid-component, .bloc-message-forum");
     let payloadMessages = indexPayloadMessages(payload);
+    let page = getPage(document);
     let messages = [];
     for (let bloc of blocMessages) {
         if (bloc.children.length === 0) continue; // Bloc blacklist sans DOM : évite un crash dans parseMessage
-        messages.push(parseMessage(bloc, payloadMessages));
+        let message = parseMessage(bloc, payloadMessages);
+        message.page = page;
+        messages.push(message);
     }
     return messages;
 }
@@ -2527,6 +2751,9 @@ function makeMessage(message) {
     }
     let exists = avatar !== undefined;
     let author = exists ? message.author : `<i>${message.author}</i>`;
+    let roleLabel = { admin: "Administrateur", moderator: "Modérateur" }[message.role];
+    let authorClass = roleLabel ? `jvchat-author jvchat-author-${message.role}` : "jvchat-author";
+    let authorRoleTitle = roleLabel ? `title="${roleLabel}"` : "";
     let authorHref = exists ? `href="https://www.jeuxvideo.com/profil/${author.toLowerCase()}?mode=infos"` : "";
     let authorTitle = exists ? `title="Ouvrir le profil de ${author}"` : "";
     let authorAvatarHidden = exists ? "" : "class='jvchat-hide-visibility'";
@@ -2540,7 +2767,7 @@ function makeMessage(message) {
 
     let html =
         `<div class="jvchat-bloc-message">
-            <div class="jvchat-message" jvchat-id=${id}>
+            <div class="jvchat-message" jvchat-id=${id} jvchat-page="${message.page}">
                 <div>
                     <a ${authorAvatarHidden} ${authorHref} target="_blank" ${authorTitle}>
                         <div class="jvchat-bloc-avatar jvchat-rounded" style="background-image: url(${avatar})"></div>
@@ -2548,7 +2775,7 @@ function makeMessage(message) {
                 </div>
                 <div class="jvchat-bloc-author-content">
                     <div class="jvchat-toolbar">
-                        <h5 class="jvchat-author">${author}</h5>
+                        <h5 class="${authorClass}" ${authorRoleTitle}>${author}</h5>
                         <div class="jvchat-tooltip">
                             ${deletion}
                             ${editionButtonHtml}
@@ -2848,10 +3075,14 @@ function addMessages(messages, editing, requestTimestamp) {
     if (isScrollDown()) {
         let blocMessages = main.getElementsByClassName("jvchat-bloc-message");
         let nb = blocMessages.length;
-        if (nb > 100) {
-            for (let i = 0; i < nb - 100; i++) {
+        if (nb > maxDisplayedMessages) {
+            let lastRemoved = undefined;
+            for (let i = 0; i < nb - maxDisplayedMessages; i++) {
+                lastRemoved = blocMessages[0].getElementsByClassName("jvchat-message")[0];
+                delete lastEditionTime[lastRemoved.getAttribute("jvchat-id")];
                 main.removeChild(blocMessages[0]);
             }
+            resetHistoryStart(lastRemoved);
             setScrollDown();
         }
     }
@@ -3151,6 +3382,9 @@ function triggerJVChat() {
     urlToCheckEdited.page = 1;
     urlToCheckEdited.anchor = "";
 
+    urlToHistory = parseURL(topicUrl);
+    urlToHistory.anchor = "";
+
     configuration = defaultConfig();
     loadConfig();
 
@@ -3343,10 +3577,13 @@ function checkEdited() {
     function onSuccess(res) {
         let newMessages = [];
         let payloadMessages = indexPayloadMessages(getPayload(res));
+        let page = getPage(res);
         let edited = res.querySelectorAll(".messageUser__dateEdit, .info-edition-msg");
         for (let msg of edited) {
             let bloc = msg.closest(".messageUser, .bloc-message-forum");
-            newMessages.push(parseMessage(bloc, payloadMessages));
+            let message = parseMessage(bloc, payloadMessages);
+            message.page = page;
+            newMessages.push(message);
         }
         addMessages(newMessages, true, timestamp, false);
         findDeletedMessages(res, timestamp);
@@ -3368,6 +3605,10 @@ function checkDeleted(id) {
     }
 
     function onError(_, status) {
+        // Message retiré du fil entre-temps
+        if (!Object.prototype.hasOwnProperty.call(lastEditionTime, id)) {
+            return;
+        }
         let [timestamp, edition, deleted] = lastEditionTime[id];
 
         if (status === 410 && !deleted) {
@@ -3508,6 +3749,12 @@ function parsePage(res, requestTimestamp) {
     setUser(document, user);
 
     let topic = parseTopicInfo(res);
+
+    if (nextHistoryPage === undefined) {
+        // Première page affichée : les messages précédents commencent à la page d'avant
+        nextHistoryPage = topic.page - 1;
+        updateHistoryLoader();
+    }
 
     findDeletedMessages(res, requestTimestamp);
 
