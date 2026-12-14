@@ -14,9 +14,16 @@
 
 ### Mainteneur : **Rand0max**
 
-### Dernière version : **0.3.1 - 14/12/2026**
+### Dernière version : **0.4.0 - 14/12/2026**
 
 ## Changelog
+
+### 0.4.0 — 14/12/2026
+- État de l'actualisation dans la barre latérale : compte à rebours avant la prochaine actualisation et bouton « Actualiser »
+- Pastille « N nouveaux messages » quand le fil a été remonté, au lieu d'une arrivée silencieuse
+- Édition au clavier : flèche haut (zone de saisie vide) pour modifier son dernier message, Entrée pour valider, Échap pour annuler
+- Bouton « Quitter JVChat » (retour à l'affichage classique) et option « Activation automatique » à l'ouverture d'un topic
+- Thème : JVChat suit le thème clair / sombre de JVC, et l'option « Thème sombre » le bascule (l'ancien mode nuit propre à JVChat est retiré)
 
 ### 0.3.1 — 14/12/2026
 - Citations imbriquées : elles restaient tronquées à une ligne, le bouton « Voir la citation » fonctionne de nouveau
@@ -68,7 +75,6 @@
 
 - Smooth transition on append messages (slide-in plutôt que jump)
 - Détection captcha
-- Bouton actualiser les messages (+ afficher le delai courrant d'actualisation)
 - Notification avec @pseudo
 - Blacklist
 - Pouvoir voir les anciens messages

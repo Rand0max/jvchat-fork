@@ -4,7 +4,7 @@
 // @author       Blaff & Rand0max
 // @namespace    JVChatPremium
 // @license      MIT
-// @version      0.3.1
+// @version      0.4.0
 // @match        http://*.jeuxvideo.com/forums/42-*
 // @match        https://*.jeuxvideo.com/forums/42-*
 // @match        http://*.jeuxvideo.com/forums/1-*
@@ -86,6 +86,11 @@ let rateLimitedUntil = 0;
 let rateLimitHits = 0;
 let rateLimitCooldown = 60000;
 let rateLimitMaxCooldown = 600000;
+let nextUpdateTimestamp = 0;
+let manualRefreshMinDelay = 3000;
+let unseenMessages = 0;
+let editReturnFocus = false;
+let autoStartDelay = 300;
 let isLocked = false;
 let isError = false;
 let isAlert = false;
@@ -117,6 +122,7 @@ let postingMessage = false;
 let fetchingMessages = false;
 let leavingTopic = false;
 let storageKey = "jvchat-premium-configuration";
+let autoStartOffKey = "jvchat-premium-autostart-off";
 let ringBell = undefined;
 let configuration = undefined;
 
@@ -127,11 +133,11 @@ function defaultConfig() {
         max_width: 100,
         hide_alerts: false,
         play_sound: false,
-        night_mode: false,
         load_images: false,
         hide_mosaic: false,
         hide_risibank: true,
         fast_requests: false,
+        auto_start: false,
         turbo_alerted: false,
         sound: "data:audio/mp3;base64, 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KZ+4/J4hhPMbxk9uZlkvh6/jLtS6T9noZlleNzM1apGt+7CwkdfONPpLpNT0rivtF6d5JRejlihnmuTMIf3OWsl7KKKapZHQ3IBmnFlUchyHaOIzN+Syuo2SUVYPlNqCn+n4xG78SrR1lD/QTSyWlcKHJychjdSVSWMwDAM3EY7Rf/////4vzXlEEQJGHKsO7LsZ6U2J2PwPQf/////wNDUARKBH5g6tXeyKSKCcnRpY3DcYAAEAAAMEoLwyQhqjAOAaMLkNqt00SR7TGnEwMCcLkwGAN/0YLQF4kEeYBQBxgMgDf5zDxADC4wy5TXmbBm6JJimNECMEY0V/+ZUKbI8RFS75hwiwRgQhhQ3//mSGBgiSmIDAYQ8RaowYaYQy///4FAgIFCFcICDBAACE//uSxO0AK+Iu+xnsAAT7PuBXPaAAsrSBICGWxf///q8USLIIaMqLIIUF1n1hhHpwYQrd////69i6hehbyJiOCcatiVjSXVaU3Fpsebiy2x/////+jW3RSxAe2JliKcPPIim67osRh10V2u7ALDWcx1hv///////DiG7T48oOzeXsjTHhtmap3fdFMdYWZaysLddlhtaIrlpqFlMSp//////////3Hh1Qdf8HMPUvasytPttG5svXpBLO1LJlr//////7WYlRuzEotEYCfqZiTvX4k5UPRJynekxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqv/7ksQ5A8AAAaQcAAAgAAA0gAAABKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo="
     };
@@ -548,11 +554,12 @@ function parseMessage(elem, payloadMessages) {
 
         // Le signalement natif est une fenêtre modale gérée par le site, non reproductible ici : le
         // bouton ouvre le message en vue classique. Il n'apparaît que si JVC autorise le signalement
-        // de ce message (action "report" du payload).
+        // de ce message (action "report" du payload). L'ancre #post_ est conservée par la redirection
+        // du permalien : elle cible le message et empêche l'activation automatique de JVChat.
         let signalerHTML = "";
         let payloadMessage = payloadMessages ? payloadMessages[id] : undefined;
         if (payloadMessage && payloadMessage.actions && payloadMessage.actions.report) {
-            signalerHTML = `<a class="jvchat-picto jvchat-signal" href="https://www.jeuxvideo.com/forums/message/${id}" target="_blank" rel="noopener" title="Signaler (ouvre le message dans un nouvel onglet)"></a>`;
+            signalerHTML = `<a class="jvchat-picto jvchat-signal" href="https://www.jeuxvideo.com/forums/message/${id}#post_${id}" target="_blank" rel="noopener" title="Signaler (ouvre le message dans un nouvel onglet)"></a>`;
         }
 
         return {
@@ -887,6 +894,10 @@ function getPanelHtml() {
                         <div><strong><a title="Ouvrir le topic" id="jvchat-topic-title"></a></strong></div>
                         <span id="jvchat-topic-nb-connected"></span>
                         <span id="jvchat-topic-nb-messages"></span>
+                        <div id="jvchat-refresh">
+                            <span id="jvchat-refresh-status"></span>
+                            <button id="jvchat-refresh-button" type="button" title="Actualiser maintenant" aria-label="Actualiser maintenant">↻</button>
+                        </div>
                         <label id="jvchat-turbo" title="Actualise la liste des messages plus rapidement">
                             <input id="jvchat-turbo-checkbox" type="checkbox">
                             <i></i>
@@ -908,6 +919,9 @@ function getPanelHtml() {
                         <span id="jvchat-sondage-votes"></span>
                     </div>
                 </div>
+                <div id='jvchat-quit-bloc'>
+                    <button id="jvchat-quit" type="button" title="Revenir à l'affichage classique du topic">Quitter JVChat</button>
+                </div>
             </div>
             <div id='jvchat-config' class='jvchat-hide'>
                 <div id='jvchat-configuration'>
@@ -925,7 +939,14 @@ function getPanelHtml() {
                             <input id="jvchat-night-mode-checkbox" type="checkbox">
                             <span id="jvchat-night-mode-span">Thème sombre</span>
                         </label>
-                        <p>Active un mode nuit pour protéger vos petits yeux fatigués le soir.</p>
+                        <p>Bascule le thème clair / sombre de JVC, comme le bouton du bandeau du site : JVChat suit ce thème.</p>
+                    </div>
+                    <div class="jvchat-config-option" id="jvchat-auto-start">
+                        <label>
+                            <input id="jvchat-auto-start-checkbox" type="checkbox">
+                            <span id="jvchat-auto-start-span">Activation automatique</span>
+                        </label>
+                        <p>Ouvre directement JVChat à l'ouverture d'un topic, sauf si le lien cible un message précis. Le bouton « Quitter JVChat » rétablit l'affichage classique.</p>
                     </div>
                     <div class="jvchat-config-option" id="jvchat-load-imagesc">
                         <label>
@@ -1017,6 +1038,7 @@ function clearPage(document) {
         messageTopic.classList.add("jvchat-textarea");
         messageTopic.setAttribute("placeholder", "Hop hop hop, le message ne va pas s'écrire tout seul !");
         messageTopic.addEventListener("keydown", tryCatch(postMessageIfEnter));
+        messageTopic.addEventListener("keydown", tryCatch(editLastMessageIfArrowUp));
         replacePostButton(tryCatch(postJvcMessage));
     }
 
@@ -1024,7 +1046,8 @@ function clearPage(document) {
     let messagesContainer = document.getElementById("listMessages")
         || document.getElementsByClassName("conteneur-messages-pagi")[0];
     if (messagesContainer) {
-        messagesContainer.insertAdjacentHTML("afterbegin", "<div id='jvchat-main'><hr class='jvchat-ruler'></div>");
+        messagesContainer.insertAdjacentHTML("afterbegin", "<div id='jvchat-main'><hr class='jvchat-ruler'></div><button id='jvchat-new-messages' class='jvchat-hide' type='button'></button>");
+        messagesContainer.classList.add("jvchat-messages-container");
     }
     document.getElementById("forum-main-col").insertAdjacentHTML("afterbegin", "<div id='jvchat-alerts'><div id='jvchat-fixed-alert' class='jvchat-hide'><div class='alert-row'></div></div><div id='jvchat-turbo-warning' class='jvchat-hide'><button class='close jvchat-alert-hide' aria-hidden='true' data-dismiss='alert' type='button'>×</button><div class='alert-row'></div></div><div id='jvchat-degraded-refresh-warning' class='jvchat-hide'><div class='alert-row'></div></div></div>");
 
@@ -1068,6 +1091,8 @@ function clearPage(document) {
     }
 
     document.getElementById("jvchat-main").addEventListener("click", tryCatch(dontScrollOnExpand));
+    document.getElementById("jvchat-main").addEventListener("scroll", tryCatch(hideNewMessagesPillAtBottom));
+    document.getElementById("jvchat-new-messages").addEventListener("click", tryCatch(showNewMessages));
 
     document.getElementById("jvchat-alerts").addEventListener("click", tryCatch(closeAlert));
 
@@ -1077,15 +1102,17 @@ function clearPage(document) {
     document.getElementById("jvchat-leftbar-config-close").addEventListener("click", tryCatch(toggleConfig));
 
     document.getElementById("jvchat-turbo-checkbox").addEventListener("change", tryCatch(toggleTurbo));
+    document.getElementById("jvchat-refresh-button").addEventListener("click", tryCatch(manualRefresh));
+    document.getElementById("jvchat-quit").addEventListener("click", tryCatch(quitJVChat));
 
     document.getElementById("jvchat-play-sound-checkbox").checked = configuration["play_sound"];
     document.getElementById("jvchat-play-sound-checkbox").addEventListener("change", tryCatch(togglePlaySoundOption));
 
-    document.getElementById("jvchat-night-mode-checkbox").checked = configuration["night_mode"];
     document.getElementById("jvchat-night-mode-checkbox").addEventListener("change", tryCatch(toggleNightModeOption));
-    if (configuration["night_mode"]) {
-        document.getElementById("page-messages-forum").classList.add("jvchat-night-mode");
-    }
+    watchJvcTheme();
+
+    document.getElementById("jvchat-auto-start-checkbox").checked = configuration["auto_start"];
+    document.getElementById("jvchat-auto-start-checkbox").addEventListener("change", tryCatch(toggleAutoStartOption));
 
     document.getElementById("jvchat-hide-mosaic-checkbox").checked = configuration["hide_mosaic"];
     document.getElementById("jvchat-hide-mosaic-checkbox").addEventListener("change", tryCatch(toggleHideMosaicOption));
@@ -1173,6 +1200,120 @@ function forceUpdate() {
     }
 }
 
+function scheduleUpdate(delay, page, goToLast) {
+    clearTimeout(currentTimeoutId);
+    nextUpdateTimestamp = getTimestamp() + delay;
+    currentTimeoutId = setTimeout(tryCatch(function scheduledUpdate() {
+        updateMessages(page, goToLast);
+    }), delay);
+    updateRefreshStatus();
+}
+
+function canRefreshManually() {
+    // Un délai minimal entre deux requêtes évite de déclencher soi-même une erreur 429
+    let now = getTimestamp();
+    return !fetchingMessages && !turboActivated && now >= rateLimitedUntil && now - lastUpdateTimestamp >= manualRefreshMinDelay;
+}
+
+function manualRefresh() {
+    if (canRefreshManually()) {
+        forceUpdate();
+    }
+}
+
+function updateRefreshStatus() {
+    let status = document.getElementById("jvchat-refresh-status");
+    if (!status) {
+        return;
+    }
+    let now = getTimestamp();
+    let seconds = Math.ceil((nextUpdateTimestamp - now) / 1000);
+    let text = "Actualisation…";
+    if (now < rateLimitedUntil) {
+        text = `En pause : reprise dans ${formatDelay(rateLimitedUntil - now)}`;
+    } else if (!fetchingMessages && turboActivated) {
+        text = "Actualisation en continu";
+    } else if (!fetchingMessages && seconds > 0) {
+        text = `Actualisation dans ${seconds} s`;
+    }
+    if (status.textContent !== text) {
+        status.textContent = text;
+    }
+    document.getElementById("jvchat-refresh-button").disabled = !canRefreshManually();
+}
+
+function updateNewMessagesPill() {
+    let pill = document.getElementById("jvchat-new-messages");
+    if (!pill) {
+        return;
+    }
+    pill.textContent = unseenMessages > 1 ? `${unseenMessages} nouveaux messages ↓` : "1 nouveau message ↓";
+    pill.classList.toggle("jvchat-hide", unseenMessages === 0);
+}
+
+function hideNewMessagesPillAtBottom() {
+    if (unseenMessages > 0 && isScrollDown()) {
+        unseenMessages = 0;
+        updateNewMessagesPill();
+    }
+}
+
+function showNewMessages() {
+    setScrollDown();
+    unseenMessages = 0;
+    updateNewMessagesPill();
+}
+
+function getTopicKey() {
+    try {
+        return parseURL(document.URL).ids;
+    } catch {
+        return undefined;
+    }
+}
+
+// "Quitter JVChat" suspend l'activation automatique pour ce topic, dans cet onglet, jusqu'à ce que
+// JVChat y soit relancé à la main.
+function setAutoStartOff(off) {
+    try {
+        let topicKey = getTopicKey();
+        if (off && topicKey !== undefined) {
+            sessionStorage.setItem(autoStartOffKey, topicKey);
+        } else if (!off) {
+            sessionStorage.removeItem(autoStartOffKey);
+        }
+    } catch { /* stockage de session indisponible */ }
+}
+
+function isAutoStartOff() {
+    try {
+        let stored = sessionStorage.getItem(autoStartOffKey);
+        return stored !== null && stored === getTopicKey();
+    } catch {
+        return false;
+    }
+}
+
+function getClassicViewUrl() {
+    // Même topic à la page suivie par le chat (la dernière), sans ancre
+    let target = parseURL(document.URL);
+    target.page = currentFetchedPage;
+    target.anchor = "";
+    return buildURL(target);
+}
+
+function quitJVChat() {
+    // JVChat transforme trop la page pour la restaurer sur place : on recharge le topic en affichage classique
+    leavingTopic = true;
+    setAutoStartOff(true);
+    let url = getClassicViewUrl();
+    if (url === location.href) {
+        location.reload();
+    } else {
+        location.assign(url);
+    }
+}
+
 function getGmXhr() {
     if (typeof GM_xmlhttpRequest === "function") {
         return GM_xmlhttpRequest;
@@ -1209,10 +1350,7 @@ function resumeUpdatesWhenVisible() {
         return;
     }
     let wait = lastUpdateTimestamp + getUpdateInterval() - getTimestamp();
-    clearTimeout(currentTimeoutId);
-    currentTimeoutId = setTimeout(tryCatch(function resumedUpdate() {
-        updateMessages(currentFetchedPage, true);
-    }), Math.max(0, wait));
+    scheduleUpdate(Math.max(0, wait), currentFetchedPage, true);
 }
 
 function formatDelay(ms) {
@@ -1321,11 +1459,56 @@ function togglePlaySoundOption(event) {
     saveConfig();
 }
 
-function toggleNightModeOption(event) {
-    let checked = document.getElementById("jvchat-night-mode-checkbox").checked;
-    configuration["night_mode"] = checked;
+function isJvcDarkTheme() {
+    // JVC pose theme-dark / theme-light sur <html> quand un thème a été choisi, sinon il suit celui du système
+    let classes = document.documentElement.classList;
+    if (classes.contains("theme-dark")) {
+        return true;
+    }
+    if (classes.contains("theme-light")) {
+        return false;
+    }
+    return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function syncTheme() {
+    // L'affichage suit déjà le thème via les variables CSS de JVC : seule la case reste à tenir à jour
+    document.getElementById("jvchat-night-mode-checkbox").checked = isJvcDarkTheme();
+}
+
+function watchJvcTheme() {
+    syncTheme();
+    // Le thème peut aussi changer depuis un autre onglet ou avec celui du système
+    let observer = new MutationObserver(tryCatch(syncTheme));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    if (typeof window.matchMedia === "function") {
+        let media = window.matchMedia("(prefers-color-scheme: dark)");
+        if (typeof media.addEventListener === "function") {
+            media.addEventListener("change", tryCatch(syncTheme));
+        }
+    }
+}
+
+function toggleNightModeOption() {
+    // JVChat suit le thème de JVC : la case actionne le bouton de thème du bandeau, masqué par JVChat
+    let wanted = document.getElementById("jvchat-night-mode-checkbox").checked;
+    let themeSwitch = document.querySelector(".js-header-theme-switch");
+    if (themeSwitch) {
+        themeSwitch.click();
+    }
+    if (isJvcDarkTheme() !== wanted) {
+        let jvc = unsafeWindow.jvc;
+        if (jvc && typeof jvc.toggleTheme === "function") {
+            jvc.toggleTheme();
+        }
+    }
+    syncTheme();
+}
+
+function toggleAutoStartOption() {
+    let checked = document.getElementById("jvchat-auto-start-checkbox").checked;
+    configuration["auto_start"] = checked;
     saveConfig();
-    document.getElementById("page-messages-forum").classList.toggle("jvchat-night-mode");
 }
 
 function toggleHideMosaicOption(event) {
@@ -1738,7 +1921,19 @@ async function postJvcMessage() {
     }
 }
 
-async function requestMessageDataForEdit(messageId, messageBloc) {
+function finishEdition() {
+    // Édition lancée au clavier depuis la zone de saisie : on y rend le focus
+    if (editReturnFocus) {
+        editReturnFocus = false;
+        let textarea = getTextArea();
+        if (textarea) {
+            textarea.focus();
+        }
+    }
+}
+
+async function requestMessageDataForEdit(messageId, messageBloc, fromKeyboard) {
+    editReturnFocus = fromKeyboard === true;
     const ajaxHash = getJvcHash("liste_messages");
     if (!ajaxHash) {
         displayError("Hash AJAX (liste_messages) introuvable pour l'édition.");
@@ -1827,10 +2022,30 @@ function renderEditInterface(messageBloc, messageId, jvcode, formSession, ajaxHa
         if (messageBloc.originalHTML) {
             originalContentDiv.innerHTML = messageBloc.originalHTML;
         }
+        finishEdition();
     };
+
+    // Clavier : Entrée valide, Maj+Entrée insère un saut de ligne, Échap annule
+    textarea.addEventListener("keydown", tryCatch(function editionKeydown(event) {
+        let isSubmit = event.key === "Enter" && !event.shiftKey && !event.isComposing;
+        if (!isSubmit && event.key !== "Escape") {
+            return;
+        }
+        event.preventDefault();
+        // Envoi en cours : le formulaire est verrouillé, comme pour la souris
+        if (editionDiv.classList.contains("jvchat-disabled-form")) {
+            return;
+        }
+        (isSubmit ? submitButton : cancelButton).click();
+    }));
+
+    const hint = document.createElement("small");
+    hint.className = "jvchat-edition-hint";
+    hint.textContent = "Entrée : valider · Maj+Entrée : nouvelle ligne · Échap : annuler";
 
     buttonsDiv.appendChild(submitButton);
     buttonsDiv.appendChild(cancelButton);
+    buttonsDiv.appendChild(hint);
 
     editionDiv.appendChild(textarea);
     editionDiv.appendChild(buttonsDiv);
@@ -1906,6 +2121,7 @@ async function submitEditedMessage(messageBloc, messageId, newText, formSession,
         editionDiv.classList.add("jvchat-hide");
         editionDiv.innerHTML = '';
         originalContentDiv.classList.remove("jvchat-hide");
+        finishEdition();
 
         if (lastEditionTime && lastEditionTime[messageId]) {
             lastEditionTime[messageId][0] = getTimestamp();
@@ -2009,6 +2225,30 @@ function setTextareaHeight(plusOne) {
 
     let height = computeHeight(lines);
     textarea.style["height"] = `${height}rem`;
+}
+
+function editLastMessageIfArrowUp(event) {
+    // Flèche haut dans une zone de saisie vide : modifier son dernier message
+    if (event.key !== "ArrowUp" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
+        return;
+    }
+    if (getTextArea().value !== "") {
+        return;
+    }
+    let editButtons = document.querySelectorAll("#jvchat-main .jvchat-message:not(.jvchat-message-deleted) .jvchat-edit");
+    let lastEditButton = editButtons[editButtons.length - 1];
+    if (!lastEditButton) {
+        return;
+    }
+    event.preventDefault();
+    let bloc = lastEditButton.closest(".jvchat-message");
+    let openedTextarea = bloc.querySelector(".jvchat-edition:not(.jvchat-hide) .jvchat-edition-textarea");
+    if (openedTextarea) {
+        editReturnFocus = true;
+        openedTextarea.focus();
+        return;
+    }
+    requestMessageDataForEdit(bloc.getAttribute("jvchat-id"), bloc, true);
 }
 
 function postMessageIfEnter(event) {
@@ -2482,6 +2722,10 @@ function addMessages(messages, editing, requestTimestamp) {
         main.insertAdjacentHTML("beforeend", toInsert);
         if (isDown) {
             setScrollDown();
+        } else {
+            // L'utilisateur a remonté le fil : on signale les nouveaux messages au lieu de le faire défiler
+            unseenMessages += newMessagesIds.length;
+            updateNewMessagesPill();
         }
     }
 
@@ -2765,6 +3009,9 @@ function triggerJVChat() {
         }
     }
 
+    // JVChat est (re)lancé sur ce topic : l'activation automatique y redevient possible
+    setAutoStartOff(false);
+
     freshHash = getHash(document);
     freshDeletionHash = getDeletionHash(document);
     freshForm = getForm(document);
@@ -2832,6 +3079,7 @@ function triggerJVChat() {
     updateMessages(page, true);
 
     setInterval(tryCatch(checkEdited), checkEditedInterval);
+    setInterval(tryCatch(updateRefreshStatus), 1000);
 
     let activatedEvent = new CustomEvent('jvchat:activated');
     dispatchEvent(activatedEvent);
@@ -2883,9 +3131,7 @@ function updateMessages(page, goToLast) {
     if (postingMessage && turboActivated) {
         // Postpone message fetching, posting the message is priorized
         fetchingMessages = false;
-        currentTimeoutId = setTimeout(tryCatch(function postponedUpdate() {
-            updateMessages(page, goToLast);
-        }), 100);
+        scheduleUpdate(100, page, goToLast);
         return;
     }
 
@@ -2893,9 +3139,7 @@ function updateMessages(page, goToLast) {
     if (cooldown > 0) {
         // Erreur 429 en cours : aucune requête avant la fin du délai, même pour une actualisation forcée
         fetchingMessages = false;
-        currentTimeoutId = setTimeout(tryCatch(function cooldownUpdate() {
-            updateMessages(page, goToLast);
-        }), cooldown);
+        scheduleUpdate(cooldown, page, goToLast);
         return;
     }
 
@@ -2903,9 +3147,7 @@ function updateMessages(page, goToLast) {
 
     function scheduleNextUpdate(interval, p, goLast) {
         fetchingMessages = false;
-        currentTimeoutId = setTimeout(tryCatch(function scheduledUpdate() {
-            updateMessages(p, goLast);
-        }), interval);
+        scheduleUpdate(interval, p, goLast);
     };
 
     function onSuccess(res) {
@@ -2958,6 +3200,7 @@ function updateMessages(page, goToLast) {
     fetchingMessages = true;
     currentFetchedPage = page;
     lastUpdateTimestamp = timestamp;
+    updateRefreshStatus();
     urlToFetch.page = page;
     urlToFetch.domain = "https://www.jeuxvideo.com/forums";
     let urlLastPage = buildURL(urlToFetch);
@@ -3590,10 +3833,64 @@ function setScrollDown() {
     element.scrollTop = element.scrollHeight + 10000;
 }
 
+function shouldAutoStart() {
+    try {
+        configuration = defaultConfig();
+        loadConfig();
+    } catch {
+        return false;
+    }
+    // Un lien vers un message précis (#post_...) reste en affichage classique
+    return configuration["auto_start"] === true && !isAutoStartOff() && !location.hash.startsWith("#post_");
+}
+
+function autoStart() {
+    if (!shouldAutoStart()) {
+        return;
+    }
+
+    let started = false;
+    let observer = undefined;
+
+    function isReady() {
+        return !!(getTextArea() && document.querySelector(".postMessage"));
+    }
+
+    function start() {
+        if (started) {
+            return;
+        }
+        started = true;
+        if (observer) {
+            observer.disconnect();
+        }
+        // Rien à faire si l'utilisateur a déjà cliqué sur le bouton JVChat entre-temps
+        if (!document.getElementById("jvchat-main")) {
+            triggerJVChat();
+        }
+    }
+
+    // Le formulaire de réponse est rendu par le site après le chargement de la page : JVChat en a
+    // besoin, on l'attend donc (5 s au plus), puis on laisse un court délai au site pour finir son rendu.
+    if (isReady()) {
+        setTimeout(tryCatch(start), autoStartDelay);
+        return;
+    }
+    observer = new MutationObserver(function () {
+        if (isReady()) {
+            observer.disconnect();
+            setTimeout(tryCatch(start), autoStartDelay);
+        }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    setTimeout(tryCatch(start), 5000);
+}
+
 function main() {
     function init() {
         addJVChatButton(document);
         bindJVChatButton(document);
+        tryCatch(autoStart)();
     }
 
     // If buttonsNavbar already exists, init immediately

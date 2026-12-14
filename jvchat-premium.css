@@ -270,14 +270,10 @@ body.jvchat-hide-risibank #risibank-container .jvchat-external-toggle__title {
   width: 100%;
   min-height: 60px;
   padding: 5px;
-  border: 1px solid #ccc;
+  border: 1px solid var(--jv-input-border-color, #ccc);
   border-radius: 3px;
   box-sizing: border-box;
-}
-.jvchat-night-mode .jvchat-edition-textarea {
-  background-color: #484c52;
-  color: #dcddde;
-  border-color: #2d2d2d;
+  color: var(--jv-input-text-color, inherit);
 }
 
 .jvchat-edition-buttons {
@@ -299,14 +295,11 @@ body.jvchat-hide-risibank #risibank-container .jvchat-external-toggle__title {
   background-color: #f44336;
   color: white;
 }
-.jvchat-night-mode .jvchat-edition-buttons button {
-  border-color: #2d2d2d;
-}
-.jvchat-night-mode .jvchat-edition-buttons .jvchat-edition-submit {
-  background-color: #5cb85c;
-}
-.jvchat-night-mode .jvchat-edition-buttons .jvchat-edition-cancel-btn {
-  background-color: #d9534f;
+
+.jvchat-edition-hint {
+  align-self: center;
+  opacity: 0.6;
+  font-size: 0.75rem;
 }
 
 .jvchat-textarea-focus {
@@ -733,10 +726,6 @@ label {
   color: darkgreen !important;
 }
 
-.jvchat-night-mode .jvchat-edition-check {
-  color: green !important;
-}
-
 .jvchat-edition-check::before {
   font-family: "jvchat-icons";
   content: "\EA0E";
@@ -744,10 +733,6 @@ label {
 
 .jvchat-edition-cancel {
   color: darkred !important;
-}
-
-.jvchat-night-mode .jvchat-edition-cancel {
-  color: red !important;
 }
 
 .jvchat-edition-cancel::before {
@@ -957,8 +942,9 @@ hr.jvchat-ruler:first-of-type {
   margin: auto;
 }
 
-#jvchat-topic-link {
-  color: white;
+#jvchat-topic-title,
+#jvchat-forum-title {
+  color: #9ec5c6;
 }
 
 #jvchat-topic-info {
@@ -972,6 +958,58 @@ hr.jvchat-ruler:first-of-type {
 
 #jvchat-topic-nb-messages {
   color: lightgray;
+}
+
+#jvchat-refresh {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: lightgray;
+}
+
+#jvchat-refresh-status {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#jvchat-refresh-button {
+  flex: 0 0 auto;
+  padding: 0 0.3rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+#jvchat-refresh-button:hover:not(:disabled) {
+  opacity: 1;
+}
+
+#jvchat-refresh-button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+#jvchat-quit-bloc {
+  margin-top: 1.5rem;
+}
+
+#jvchat-quit {
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 0.0625rem solid #9c9da7;
+  border-radius: 0.3rem;
+  background: none;
+  color: lightgray;
+  cursor: pointer;
+}
+
+#jvchat-quit:hover {
+  border-color: white;
+  color: white;
 }
 
 #bloc-formulaire-forum .jv-editor > .conteneur-editor {
@@ -1004,9 +1042,38 @@ hr.jvchat-ruler:first-of-type {
   flex-direction: column;
 }
 
+.jvchat-messages-container {
+  position: relative;
+}
+
+#jvchat-new-messages {
+  position: absolute;
+  left: 50%;
+  bottom: 0.6rem;
+  transform: translateX(-50%);
+  z-index: 2;
+  padding: 0.3rem 0.9rem;
+  border: 0;
+  border-radius: 1rem;
+  background-color: var(--jv-bg-secondary, #da460b);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 0.125rem 0.4rem rgba(0, 0, 0, 0.35);
+}
+
+#jvchat-new-messages:hover {
+  background-color: var(--jv-bg-hover-secondary, #ae3809);
+}
+
 #jvchat-leftbar > .panel-jv-forum {
   height: 100%;
   overflow-y: auto;
+  /* Barre latérale toujours sombre, y compris avec le thème clair de JVC */
+  color-scheme: dark;
 }
 
 #jvchat-leftbar.jvchat-leftbar-reduced {
@@ -1178,70 +1245,12 @@ hr.jvchat-ruler:first-of-type {
 #jvchat-load-images-checkbox,
 #jvchat-load-images-span,
 #jvchat-play-sound-checkbox,
-#jvchat-play-sound-span {
+#jvchat-play-sound-span,
+#jvchat-auto-start-checkbox,
+#jvchat-auto-start-span,
+#jvchat-fast-requests-checkbox,
+#jvchat-fast-requests-span {
   cursor: pointer;
-}
-
-.jvchat-night-mode #jvchat-leftbar > .panel {
-  background-color: #2f3136 !important;
-}
-
-.jvchat-night-mode {
-  color: #dcddde !important;
-  scrollbar-color: #191a1c #2f3136 !important;
-}
-
-.jvchat-night-mode .jvchat-ruler {
-  border-color: #2e3035 !important;
-  border-top: 1px solid transparent !important;
-}
-
-.jvchat-night-mode .conteneur-editor,
-.jvchat-night-mode .bloc-editor-forum,
-.jvchat-night-mode .jvchat-bloc-message,
-.jvchat-night-mode .conteneur-messages-pagi {
-  background-color: #36393f !important;
-}
-
-.jvchat-night-mode #message_topic,
-.jvchat-night-mode .btn-group {
-  background: #484c52 !important;
-}
-
-.jvchat-night-mode .jvchat-bloc-avatar {
-  box-shadow: -3px 3px 7px black !important;
-}
-
-.jvchat-night-mode #jvchat-leftbar > .panel {
-  background-color: #2f3136 !important;
-}
-
-.jvchat-night-mode .jvchat-edition-textarea {
-  background: #484c52 !important;
-}
-
-.jvchat-night-mode .jvchat-buttons button {
-  background: #484c52 !important;
-}
-
-.jvchat-night-mode .text-enrichi-forum blockquote.blockquote-jv {
-  border-left-color: #484c52 !important;
-}
-
-.jvchat-night-mode .text-enrichi-forum .nested-quote-toggle-box::after {
-  background-color: #484c52 !important;
-  border-color: #737373 !important;
-  color: #737373 !important;
-}
-
-.jvchat-night-mode .text-enrichi-forum .nested-quote-toggle-box:hover::before {
-  color: #cbcdce !important;
-}
-
-.jvchat-night-mode .bloc-spoil-jv .contenu-spoil {
-  background-color: #2d2d2d !important;
-  border-color: #202020 !important;
-  color: #dcddde !important;
 }
 
 /* Lavydavant */
