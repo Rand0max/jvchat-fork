@@ -2126,8 +2126,10 @@ async function submitReport(afterCaptcha) {
         showReportErrors(errors);
         return;
     }
-    if (current.formType === "signalement" && result.formType === "signalement") {
-        // Le serveur a réaffiché le formulaire au lieu de traiter l'envoi : rien n'est enregistré
+    // Le serveur confirme un signalement enregistré par un message de succès. Sans lui (formulaire
+    // simplement réaffiché, réponse inattendue), rien ne dit que le signalement est passé
+    let confirmed = Array.isArray(result.success) ? result.success.length > 0 : Boolean(result.success);
+    if (current.formType === "signalement" && !confirmed) {
         showReportErrors(["JVC n'a pas confirmé le signalement : vous pouvez valider à nouveau."], true);
         return;
     }
