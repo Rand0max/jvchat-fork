@@ -686,6 +686,44 @@ label {
   margin-bottom: 0.35rem;
 }
 
+/* Message qui mentionne ou cite le compte connecte. Les marges negatives compensent le remplissage :
+   le contenu ne bouge pas. Meme habillage quand c'est Deboucled qui signale le message. */
+.jvchat-message.jvchat-mentioned,
+#jvchat-main .jvchat-message.deboucled-message-quoted {
+  margin: -0.25rem -0.5rem 0.1rem -0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.3rem;
+  background-color: rgba(218, 70, 11, 0.13) !important;
+  box-shadow: inset 0.1875rem 0 0 var(--jv-bg-secondary, #da460b);
+}
+
+.jvchat-mention,
+#jvchat-main .deboucled-highlighted.self {
+  background-color: var(--jv-bg-secondary, #da460b);
+  color: #fff;
+}
+
+.jvchat-mention {
+  padding: 0 0.3rem;
+  border-radius: 0.6rem;
+  font-weight: 600;
+}
+
+/* Message rejoint depuis la pastille des mentions */
+.jvchat-message.jvchat-mention-flash {
+  animation: jvchat-mention-flash 1.5s ease-out;
+}
+
+@keyframes jvchat-mention-flash {
+  from {
+    box-shadow: inset 0.1875rem 0 0 var(--jv-bg-secondary, #da460b), 0 0 0 0.2rem rgba(218, 70, 11, 0.75);
+  }
+
+  to {
+    box-shadow: inset 0.1875rem 0 0 var(--jv-bg-secondary, #da460b), 0 0 0 0.2rem rgba(218, 70, 11, 0);
+  }
+}
+
 .jvchat-bloc-message {
   animation-duration: 0.5s;
   animation-name: slidein;
@@ -1196,7 +1234,8 @@ hr.jvchat-ruler:first-of-type {
   position: relative;
 }
 
-#jvchat-new-messages {
+#jvchat-new-messages,
+#jvchat-mentions {
   position: absolute;
   left: 50%;
   bottom: 0.6rem;
@@ -1215,8 +1254,14 @@ hr.jvchat-ruler:first-of-type {
   box-shadow: 0 0.125rem 0.4rem rgba(0, 0, 0, 0.35);
 }
 
-#jvchat-new-messages:hover {
+#jvchat-new-messages:hover,
+#jvchat-mentions:hover {
   background-color: var(--jv-bg-hover-secondary, #ae3809);
+}
+
+/* Les deux pastilles s'empilent quand elles sont affichees ensemble */
+#jvchat-new-messages:not(.jvchat-hide) ~ #jvchat-mentions {
+  bottom: 2.6rem;
 }
 
 #jvchat-leftbar > .panel-jv-forum {

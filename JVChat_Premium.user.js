@@ -32,7 +32,8 @@ fonctionnalités.
 Pour cela, il suffit d'écouter l'évènement "jvchat:newmessage". Celui-ci est émis chaque fois
 qu'un novueau message est ajouté, il contient l'identifiant dudit message à récupérer dans le DOM
 via le data-attribut "jvchat-id". L'attribut event.detail.isHistory est mis à "true" quand il s'agit
-d'un message précédent, chargé en remontant le fil.
+d'un message précédent, chargé en remontant le fil. Un message qui mentionne ou cite le compte
+connecté porte la classe "jvchat-mentioned".
 
 Il existe aussi l'évènement "jvchat:activation" qui est émis une seule fois : à l'initialisation
 lorsque le topic pass en mode "JVChat" après appui sur le bouton.
@@ -103,6 +104,14 @@ let lastHistoryTimestamp = 0;
 let historyMinDelay = 3000;
 let historyScrollThreshold = 200;
 let lastMainScrollTop = 0;
+// Mentions et citations du compte connecté : dates de ses messages vus dans le fil (pour reconnaître
+// les citations qui n'indiquent pas le pseudo), messages arrivés sans avoir été vus, dans l'ordre,
+// et mention arrivée depuis que l'onglet est en arrière-plan
+let ownMessageDates = new Set();
+let unreadMentions = [];
+let mentionWhileHidden = false;
+// Le fil de départ est affiché : les messages qui arrivent ensuite sont des nouveautés
+let threadInitialized = false;
 // Suivi du défilement pour keepBottomOnResize : le fil était-il en bas, et position de référence
 // (non arrondie) quand il ne l'était pas
 let mainWasDown = true;
@@ -154,6 +163,7 @@ function defaultConfig() {
         sidebar_width: 0,
         hide_alerts: false,
         play_sound: false,
+        mention_pill: true,
         load_images: false,
         hide_mosaic: false,
         hide_risibank: true,
@@ -981,6 +991,13 @@ function getPanelHtml() {
                         </label>
                         <p>Joue un son de notification lorsqu'un nouveau message est posté et que vous êtes sur un onglet différent.</p>
                     </div>
+                    <div class="jvchat-config-option" id="jvchat-mention-pill">
+                        <label>
+                            <input id="jvchat-mention-pill-checkbox" type="checkbox">
+                            <span id="jvchat-mention-pill-span">Pastille des mentions</span>
+                        </label>
+                        <p>Affiche une pastille pour aller au message qui vous mentionne ou vous cite, s'il est arrivé sans que vous l'ayez vu.</p>
+                    </div>
                     <div class="jvchat-config-option" id="jvchat-night-mode">
                         <label>
                             <input id="jvchat-night-mode-checkbox" type="checkbox">
@@ -1094,7 +1111,7 @@ function clearPage(document) {
     let messagesContainer = document.getElementById("listMessages")
         || document.getElementsByClassName("conteneur-messages-pagi")[0];
     if (messagesContainer) {
-        messagesContainer.insertAdjacentHTML("afterbegin", "<div id='jvchat-main'><div id='jvchat-history' class='jvchat-hide'><button id='jvchat-history-button' type='button'></button></div><hr class='jvchat-ruler'></div><button id='jvchat-new-messages' class='jvchat-hide' type='button'></button>");
+        messagesContainer.insertAdjacentHTML("afterbegin", "<div id='jvchat-main'><div id='jvchat-history' class='jvchat-hide'><button id='jvchat-history-button' type='button'></button></div><hr class='jvchat-ruler'></div><button id='jvchat-new-messages' class='jvchat-hide' type='button'></button><button id='jvchat-mentions' class='jvchat-hide' type='button' title='Aller au message qui vous mentionne ou vous cite'></button>");
         messagesContainer.classList.add("jvchat-messages-container");
     }
     document.getElementById("forum-main-col").insertAdjacentHTML("afterbegin", "<div id='jvchat-alerts'><div id='jvchat-fixed-alert' class='jvchat-hide'><div class='alert-row'></div></div><div id='jvchat-turbo-warning' class='jvchat-hide'><button class='close jvchat-alert-hide' aria-hidden='true' data-dismiss='alert' type='button'>×</button><div class='alert-row'></div></div><div id='jvchat-degraded-refresh-warning' class='jvchat-hide'><div class='alert-row'></div></div></div>");
@@ -1144,6 +1161,8 @@ function clearPage(document) {
     document.getElementById("jvchat-history-button").addEventListener("click", tryCatch(requestPreviousMessages));
     keepBottomOnResize();
     document.getElementById("jvchat-new-messages").addEventListener("click", tryCatch(showNewMessages));
+    document.getElementById("jvchat-main").addEventListener("scroll", tryCatch(updateMentionsPill));
+    document.getElementById("jvchat-mentions").addEventListener("click", tryCatch(showNextMention));
 
     document.getElementById("jvchat-alerts").addEventListener("click", tryCatch(closeAlert));
 
@@ -1158,6 +1177,9 @@ function clearPage(document) {
 
     document.getElementById("jvchat-play-sound-checkbox").checked = configuration["play_sound"];
     document.getElementById("jvchat-play-sound-checkbox").addEventListener("change", tryCatch(togglePlaySoundOption));
+
+    document.getElementById("jvchat-mention-pill-checkbox").checked = configuration["mention_pill"];
+    document.getElementById("jvchat-mention-pill-checkbox").addEventListener("change", tryCatch(toggleMentionPillOption));
 
     document.getElementById("jvchat-night-mode-checkbox").addEventListener("change", tryCatch(toggleNightModeOption));
     watchJvcTheme();
@@ -1219,12 +1241,15 @@ function clearPage(document) {
                 newHr.removeAttribute("id");
             }
             nbNewMessage = 0;
+            mentionWhileHidden = false;
         } else {
             // La croix sur l'icône de l'onglet ne signale que les erreurs
             if (!isError) {
                 setFavicon("");
             }
             resumeUpdatesWhenVisible();
+            // Les mentions arrivées entre-temps et déjà à l'écran sont vues, les autres ont leur pastille
+            updateMentionsPill();
         }
     });
 }
@@ -1397,6 +1422,191 @@ function showNewMessages() {
     updateNewMessagesPill();
 }
 
+// ---- Mentions et citations ----
+// Un message mentionne le compte connecté quand son auteur y écrit son pseudo, avec ou sans @, ou
+// quand il cite directement l'un de ses messages. Le message est mis en évidence ; s'il arrive sans
+// être vu (onglet en arrière-plan, fil remonté), une pastille permet d'y aller et l'icône de l'onglet
+// change de couleur.
+
+function normalizeQuoteDate(text) {
+    return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+// Pseudo du compte en mot entier, précédé ou non d'un @ (les tirets et crochets font partie des pseudos)
+function getMentionRegExp() {
+    let pseudo = currentUser ? currentUser.author : undefined;
+    if (!pseudo) {
+        return undefined;
+    }
+    let escaped = pseudo.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
+    return new RegExp(`(^|[^A-Za-z0-9_\\-\\[\\]])(@?${escaped})(?![A-Za-z0-9_\\-\\[\\]])`, "gi");
+}
+
+// Entoure chaque mention écrite par l'auteur du message. Le texte des citations n'est pas concerné :
+// citer un message qui mentionnait le compte n'est pas le mentionner à nouveau.
+function highlightMentions(content) {
+    let regexp = getMentionRegExp();
+    if (!regexp) {
+        return false;
+    }
+    let ownerDocument = content.ownerDocument;
+    let walker = ownerDocument.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    let textNodes = [];
+    while (walker.nextNode()) {
+        if (!walker.currentNode.parentElement.closest("blockquote, .jvchat-mention")) {
+            textNodes.push(walker.currentNode);
+        }
+    }
+    let found = false;
+    for (let node of textNodes) {
+        let text = node.textContent;
+        let pieces = [];
+        let last = 0;
+        regexp.lastIndex = 0;
+        for (let match = regexp.exec(text); match !== null; match = regexp.exec(text)) {
+            let start = match.index + match[1].length;
+            let mention = ownerDocument.createElement("span");
+            mention.className = "jvchat-mention";
+            mention.textContent = match[2];
+            pieces.push(text.slice(last, start), mention);
+            last = start + match[2].length;
+        }
+        if (pieces.length > 0) {
+            pieces.push(text.slice(last));
+            node.replaceWith(...pieces.filter(piece => piece !== ""));
+            found = true;
+        }
+    }
+    return found;
+}
+
+// En-tête d'une citation : « Le <date> à <heure> <pseudo> a écrit : » (JVChat, Déboucled...) ou
+// « Le <date> à <heure> : » (bouton de JVC), jusqu'au premier retour à la ligne
+function getQuoteHeader(blockquote) {
+    let first = blockquote.firstElementChild;
+    let container = first && first.tagName === "P" ? first : blockquote;
+    let text = "";
+    for (let node of container.childNodes) {
+        if (node.nodeName === "BR" || node.nodeName === "BLOCKQUOTE") {
+            break;
+        }
+        text += node.textContent;
+    }
+    let match = text.match(/^\s*Le\s+(.+?\sà\s+\d{1,2}:\d{2}:\d{2})\s*(?:(\S.*?)\s+a\s+écrit\s*)?:\s*$/i);
+    return match ? { date: normalizeQuoteDate(match[1]), author: match[2] } : undefined;
+}
+
+// Seules les citations directes comptent, pas celles reprises à l'intérieur d'une autre citation
+function isQuoteOfCurrentUser(content) {
+    let pseudo = currentUser ? currentUser.author : undefined;
+    if (!pseudo) {
+        return false;
+    }
+    for (let blockquote of content.querySelectorAll("blockquote")) {
+        if (blockquote.parentElement.closest("blockquote")) {
+            continue;
+        }
+        let header = getQuoteHeader(blockquote);
+        if (!header) {
+            continue;
+        }
+        // Sans pseudo dans l'en-tête, la date désigne le message cité
+        let own = header.author !== undefined ? header.author.toLowerCase() === pseudo.toLowerCase() : ownMessageDates.has(header.date);
+        if (own) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Un message précédent du compte vient d'être chargé : les citations sans pseudo déjà affichées
+// peuvent maintenant lui être rattachées
+function refreshQuoteHighlights() {
+    let pseudo = currentUser && currentUser.author ? currentUser.author.toLowerCase() : undefined;
+    for (let message of document.querySelectorAll("#jvchat-main .jvchat-message:not(.jvchat-mentioned)")) {
+        let author = message.querySelector(".jvchat-author");
+        let content = message.querySelector(".jvchat-content");
+        if (author && content && author.textContent.trim().toLowerCase() !== pseudo && isQuoteOfCurrentUser(content)) {
+            message.classList.add("jvchat-mentioned");
+        }
+    }
+}
+
+// Message affiché dans le fil : ni supprimé, ni masqué par une extension (auteur ignoré de Déboucled)
+function getShownMessage(id) {
+    let message = document.querySelector(`#jvchat-main .jvchat-message[jvchat-id="${id}"]`);
+    if (!message || message.style.display === "none" || message.classList.contains("jvchat-message-deleted")) {
+        return null;
+    }
+    return message;
+}
+
+function isMessageInView(message) {
+    let view = document.getElementById("jvchat-main").getBoundingClientRect();
+    let box = message.getBoundingClientRect();
+    let visible = Math.min(box.bottom, view.bottom) - Math.max(box.top, view.top);
+    // Au moins une ligne du message, ou le message entier s'il est plus petit
+    return visible > 0 && visible >= Math.min(box.height, 24);
+}
+
+// Appelée une fois les extensions prévenues : elles ont pu masquer certains de ces messages
+function notifyMentions(ids) {
+    // Les messages du fil de départ sont mis en évidence, pas notifiés
+    if (!threadInitialized) {
+        return;
+    }
+    let shown = ids.filter(id => getShownMessage(id) !== null);
+    if (shown.length === 0) {
+        return;
+    }
+    unreadMentions.push(...shown);
+    if (document.hidden) {
+        mentionWhileHidden = true;
+        setFavicon(nbNewMessage > 99 ? 99 : nbNewMessage);
+    }
+}
+
+function updateMentionsPill() {
+    let pill = document.getElementById("jvchat-mentions");
+    if (!pill || (unreadMentions.length === 0 && pill.classList.contains("jvchat-hide"))) {
+        return;
+    }
+    // Une mention est vue dès qu'elle passe à l'écran, onglet au premier plan
+    unreadMentions = unreadMentions.filter(function isStillUnread(id) {
+        let message = getShownMessage(id);
+        return message !== null && (document.hidden || !isMessageInView(message));
+    });
+    let count = configuration["mention_pill"] ? unreadMentions.length : 0;
+    if (count > 0) {
+        let top = getShownMessage(unreadMentions[0]).getBoundingClientRect().top;
+        let above = top < document.getElementById("jvchat-main").getBoundingClientRect().top;
+        let text = `@ ${count} ${count > 1 ? "mentions" : "mention"} ${above ? "↑" : "↓"}`;
+        if (pill.textContent !== text) {
+            pill.textContent = text;
+        }
+    }
+    pill.classList.toggle("jvchat-hide", count === 0);
+}
+
+function showNextMention() {
+    let message = null;
+    while (message === null && unreadMentions.length > 0) {
+        message = getShownMessage(unreadMentions.shift());
+    }
+    if (message !== null) {
+        let main = document.getElementById("jvchat-main");
+        let view = main.getBoundingClientRect();
+        let box = message.getBoundingClientRect();
+        // Message centré dans le fil, ou calé en haut s'il est plus haut que la zone
+        main.scrollTop += box.top - view.top - Math.max(0, (view.height - box.height) / 2);
+        // Relance l'animation si le message vient déjà d'être signalé
+        message.classList.remove("jvchat-mention-flash");
+        void message.offsetWidth;
+        message.classList.add("jvchat-mention-flash");
+    }
+    updateMentionsPill();
+}
+
 function updateHistoryLoader() {
     let loader = document.getElementById("jvchat-history");
     if (!loader) {
@@ -1508,6 +1718,7 @@ function addPreviousMessages(messages, requestTimestamp) {
     }
 
     let toInsert = "";
+    let ownDates = ownMessageDates.size;
     for (let message of previous) {
         toInsert += makeMessage(message);
         lastEditionTime[message.id] = [requestTimestamp, message.edited, false];
@@ -1530,6 +1741,9 @@ function addPreviousMessages(messages, requestTimestamp) {
         buildQuoteEvent(message.id);
         let event = new CustomEvent('jvchat:newmessage', { 'detail': { id: message.id, isEdit: false, isHistory: true } });
         dispatchEvent(event);
+    }
+    if (ownMessageDates.size > ownDates) {
+        refreshQuoteHighlights();
     }
     return previous.length;
 }
@@ -2499,6 +2713,12 @@ function togglePlaySoundOption(event) {
     let checked = document.getElementById("jvchat-play-sound-checkbox").checked;
     configuration["play_sound"] = checked;
     saveConfig();
+}
+
+function toggleMentionPillOption() {
+    configuration["mention_pill"] = document.getElementById("jvchat-mention-pill-checkbox").checked;
+    saveConfig();
+    updateMentionsPill();
 }
 
 function isJvcDarkTheme() {
@@ -3479,15 +3699,22 @@ function makeMessage(message) {
     let authorAvatarHidden = exists ? "" : "class='jvchat-hide-visibility'";
 
     let editionButtonHtml = "";
-    if (currentUser && currentUser.author && message.author.toLowerCase() === currentUser.author.toLowerCase()) {
+    let own = currentUser && currentUser.author && message.author.toLowerCase() === currentUser.author.toLowerCase();
+    if (own) {
         editionButtonHtml = `<span class="jvchat-edit jvchat-picto" title="Modifier" data-message-id="${id}"></span>`;
+        ownMessageDates.add(normalizeQuoteDate(message.dateString));
     }
     let deletionSpan = '<span class="jvchat-delete jvchat-picto" title="Supprimer"></span>';
     let deletion = (currentUser.author === undefined) || (message.author.toLowerCase() !== currentUser.author.toLowerCase()) ? "" : deletionSpan;
 
+    // Les deux recherches sont faites : la mise en évidence du pseudo ne dépend pas d'une citation
+    let hasMention = !own && highlightMentions(content);
+    message.mentioned = hasMention || (!own && isQuoteOfCurrentUser(content));
+    let messageClass = message.mentioned ? "jvchat-message jvchat-mentioned" : "jvchat-message";
+
     let html =
         `<div class="jvchat-bloc-message">
-            <div class="jvchat-message" jvchat-id=${id} jvchat-page="${message.page}">
+            <div class="${messageClass}" jvchat-id=${id} jvchat-page="${message.page}">
                 <div>
                     <a ${authorAvatarHidden} ${authorHref} target="_blank" ${authorTitle}>
                         <div class="jvchat-bloc-avatar jvchat-rounded" style="background-image: url(${avatar})"></div>
@@ -3595,7 +3822,7 @@ function buildJvcodeFromNode(node, isRoot, isUnorderedList) {
                 let classList = child.classList;
                 if (classList.contains("message__spoil")) {
                     out += "<spoil>" + buildJvcodeFromNode(child) + "</spoil>";
-                } else if (classList.contains("message__spoilContent")) {
+                } else if (classList.contains("message__spoilContent") || classList.contains("jvchat-mention")) {
                     out += buildJvcodeFromNode(child);
                 }
                 break;
@@ -3704,6 +3931,7 @@ function addMessages(messages, editing, requestTimestamp) {
     let init = true;
     let toInsert = "";
     let newMessagesIds = [];
+    let newMentionsIds = [];
     for (let message of messages) {
         let date = message.date;
         let id = message.id;
@@ -3773,6 +4001,9 @@ function addMessages(messages, editing, requestTimestamp) {
 
         toInsert += newBloc;
         newMessagesIds.push(id);
+        if (message.mentioned) {
+            newMentionsIds.push(id);
+        }
         nbNewMessage++;
     }
 
@@ -3825,11 +4056,14 @@ function addMessages(messages, editing, requestTimestamp) {
             let event = new CustomEvent('jvchat:newmessage', { 'detail': { id: newMessageId, isEdit: false } });
             dispatchEvent(event);
         }
+        notifyMentions(newMentionsIds);
     } else {
         if (!turboActivated && !refreshDegraded) {
             increaseUpdateInterval();
         }
     }
+    // Nouvelles mentions, ou mention non lue sortie du fil avec les messages les plus anciens
+    updateMentionsPill();
 }
 
 function submitSondageAnswer(event) {
@@ -4227,6 +4461,10 @@ function updateMessages(page, goToLast) {
         let lastPage = parsed.lastPage;
         let currPage = parsed.page;
         let interval = getUpdateInterval();
+        if (currPage !== undefined && !(page < lastPage && goToLast)) {
+            // La dernière page vient d'être affichée : la suite est faite de nouveaux messages
+            threadInitialized = true;
+        }
 
         if (page < lastPage && goToLast) {
             updateMessages(page + 1, true);
@@ -4869,7 +5107,8 @@ function setFavicon(txt) {
 
     if (txt !== '') {
         let context = favicon.context;
-        context.fillStyle = 'DodgerBlue';
+        // Compteur de nouveaux messages : orange si l'un d'eux mentionne ou cite le compte
+        context.fillStyle = mentionWhileHidden && typeof txt === "number" ? '#da460b' : 'DodgerBlue';
         context.fillRect(0, 0, context.measureText(txt).width + 3, 11);
         context.fillStyle = 'white';
         context.font = 'bold 10px Verdana';

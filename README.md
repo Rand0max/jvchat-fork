@@ -26,6 +26,7 @@
 - Bouton « Quitter JVChat » et option « Activation automatique »
 - Barre latérale redimensionnable, à la souris ou au doigt
 - Signalement : le formulaire de JVC s'ouvre directement dans JVChat
+- Mentions et citations : les messages qui vous mentionnent ou vous citent sont mis en évidence, avec une pastille pour y aller et une icône d'onglet orange
 - Zone de saisie : elle s'agrandit en douceur sans recouvrir les messages, et se réduit quand elle est vide
 - Thème : JVChat suit le thème clair / sombre de JVC
 - Pseudos des modérateurs et administrateurs en couleur, stickers animés au survol
@@ -78,6 +79,5 @@
 
 - Smooth transition on append messages (slide-in plutôt que jump)
 - Détection captcha
-- Notification avec @pseudo
 - Blacklist
 - La leftbar ne se rétrécie pas si le titre du topic n'a pas d'espaces
