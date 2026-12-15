@@ -1540,6 +1540,52 @@ body.jvchat-resizing {
   background: rgba(0, 0, 0, 0.12);
 }
 
+/* Fenetre de signalement : elle reprend les classes de celle du site (modalWrapper, report__...),
+   donc son apparence. Seuls les ecarts propres a JVChat sont regles ici. */
+#jvchat-report label {
+  margin-bottom: 0;
+}
+
+#jvchat-report .jvchat-report-errors {
+  margin-bottom: 0.9375rem;
+  width: min(25rem, 100vw - 3.75rem);
+}
+
+#jvchat-report .jvchat-report-fallback {
+  display: inline-block;
+  text-decoration: underline;
+}
+
+#jvchat-report .jvchat-report-captcha-notice,
+#jvchat-report .jvchat-report-captcha-notice a {
+  font-size: 0.625rem;
+  color: var(--jv-text-muted-color, #888);
+}
+
+#jvchat-report .jvchat-report-captcha-notice {
+  margin: 0 0 0.625rem;
+}
+
+#jvchat-report .jvchat-report-captcha-notice a {
+  text-decoration: underline;
+}
+
+#jvchat-report .jvchat-report-captcha-widget {
+  margin-bottom: 0.625rem;
+}
+
+#jvchat-report .jvchat-report-captcha-widget:empty {
+  margin-bottom: 0;
+}
+
+#jvchat-report .jvchat-report-history,
+#jvchat-report .jvchat-report-history ul {
+  margin: 0 0 0.625rem;
+  padding-left: 1.25rem;
+  list-style: disc;
+  width: min(25rem, 100vw - 3.75rem);
+}
+
 #jvchat-leftbar-config-open::before {
   content: "\EA6F";
   font-family: "jvchat-icons";

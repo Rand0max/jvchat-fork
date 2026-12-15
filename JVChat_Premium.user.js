@@ -70,6 +70,9 @@ let freshPayload = undefined;
 let firstMessageId = undefined;
 let firstMessageDate = undefined;
 let lastEditionTime = {};  // id => [timestamp, edition, deleted]
+let reportUrls = {};  // id => URL de signalement du message (action "report" du payload)
+// Clé du site pour le captcha Turnstile, reprise du script de JVC (forum.js)
+let turnstileSiteKey = "0x4AAAAAABAHP5fVxXWpnUZa";
 let messagesByPage = {};
 let userConnected = undefined;
 // Depuis novembre 2026, Cloudflare répond 429 quand les pages de topic sont rafraîchies trop souvent
@@ -583,14 +586,18 @@ function parseMessage(elem, payloadMessages) {
             if (match) edited = match[1];
         }
 
-        // Le signalement natif est une fenêtre modale gérée par le site, non reproductible ici : le
-        // bouton ouvre le message en vue classique. Il n'apparaît que si JVC autorise le signalement
-        // de ce message (action "report" du payload). L'ancre #post_ est conservée par la redirection
-        // du permalien : elle cible le message et empêche l'activation automatique de JVChat.
+        // Signalement : proposé seulement si JVC l'autorise pour ce message (action "report" du
+        // payload), et traité par la fenêtre de JVChat (voir openReport). Le lien mène au message en
+        // vue classique : il sert de repli (clic molette, fenêtre impossible à ouvrir).
         let signalerHTML = "";
         let payloadMessage = payloadMessages ? payloadMessages[id] : undefined;
-        if (payloadMessage && payloadMessage.actions && payloadMessage.actions.report) {
-            signalerHTML = `<a class="jvchat-picto jvchat-signal" href="https://www.jeuxvideo.com/forums/message/${id}#post_${id}" target="_blank" rel="noopener" title="Signaler (ouvre le message dans un nouvel onglet)"></a>`;
+        let reportAction = payloadMessage && payloadMessage.actions ? payloadMessage.actions.report : undefined;
+        if (reportAction) {
+            if (typeof reportAction.url === "string" && reportAction.url !== "") {
+                // L'URL est signée et datée : elle est rafraîchie à chaque lecture de la page
+                reportUrls[id] = reportAction.url;
+            }
+            signalerHTML = `<a class="jvchat-picto jvchat-signal" href="${getMessagePermalink(id)}" target="_blank" rel="noopener" title="Signaler"></a>`;
         }
         if (role === "" && payloadMessage && ["admin", "moderator"].includes(payloadMessage.publishedAuthorRole)) {
             role = payloadMessage.publishedAuthorRole;
@@ -1569,6 +1576,694 @@ function animateSticker(event) {
     if (target && target.tagName === "IMG" && target.src.includes("/stickers/p/st/")) {
         target.src = target.src.replace("/stickers/p/st/", "/stickers/p/");
     }
+}
+
+// ---- Signalement ----
+// JVChat reproduit la fenêtre de signalement du site, avec les mêmes classes (donc la même
+// apparence) et le même protocole : l'URL de signalement du message décrit le formulaire en JSON,
+// l'envoi se fait en POST sur cette URL avec la session du formulaire, et le captcha Turnstile
+// n'est exécuté que si le serveur le demande.
+
+// Signalement en cours : { root, content, messageId, url, locales, formType, formSession, ... }
+let report = undefined;
+
+function getMessagePermalink(id) {
+    // L'ancre #post_ est conservée par la redirection du permalien : elle cible le message et
+    // empêche l'activation automatique de JVChat
+    return `https://www.jeuxvideo.com/forums/message/${id}#post_${id}`;
+}
+
+function makeElement(tag, className, text) {
+    let element = document.createElement(tag);
+    if (className) {
+        element.className = className;
+    }
+    if (text !== undefined && text !== null) {
+        element.textContent = text;
+    }
+    return element;
+}
+
+// Les messages d'erreur de JVC peuvent contenir du HTML : seul leur texte est affiché
+function htmlToText(html) {
+    let spaced = String(html).replace(/<br\s*\/?>/gi, " ");
+    return new DOMParser().parseFromString(spaced, "text/html").body.textContent.replace(/\s+/g, " ").trim();
+}
+
+// Remplace chaque {clé} d'un modèle de texte fourni par JVC
+function fillTemplate(template, values) {
+    let text = String(template || "");
+    for (let key of Object.keys(values)) {
+        text = text.replace(`{${key}}`, values[key]);
+    }
+    return text;
+}
+
+async function requestReport(url, body) {
+    let response = await fetch(url, {
+        method: body ? "POST" : "GET",
+        credentials: "include",
+        headers: {
+            "X-Requested-With": "XMLHttpRequest",
+            "Accept": "application/json"
+        },
+        body: body
+    });
+    return await response.json();
+}
+
+// Une erreur inattendue ne doit pas laisser la fenêtre sans issue
+function runReport(task) {
+    task.catch(function reportCrashed(error) {
+        console.error("[JVChat] Signalement :", error);
+        if (report) {
+            showReportFailure(["Une erreur est survenue dans JVChat pendant le signalement."]);
+        }
+    });
+}
+
+function openReport(messageId) {
+    closeReport();
+    let root = makeElement("div");
+    root.id = "jvchat-report";
+    root.innerHTML = `<div class="modalWrapper"><div class="modalWrapper__main" role="dialog" aria-modal="true" aria-labelledby="jvchat-report-title"><div class="modalWrapper__header"><div class="modalWrapper__title" id="jvchat-report-title">Faire un signalement</div><button class="modalWrapper__close" type="button" title="Fermer"><span class="icon-close"></span></button></div><div class="modalWrapper__content"></div></div></div><div class="modalWrapper__overflow"></div>`;
+    document.body.appendChild(root);
+    let wrapper = root.firstElementChild;
+    report = {
+        root: root,
+        content: root.querySelector(".modalWrapper__content"),
+        messageId: messageId,
+        previousFocus: document.activeElement,
+        locales: {},
+        formSession: {},
+        sending: false,
+        captchaRounds: 0
+    };
+    root.querySelector(".modalWrapper__close").addEventListener("click", tryCatch(closeReport));
+    // Un clic à côté de la fenêtre la ferme, mais pas une sélection de texte relâchée en dehors
+    let pressedOutside = false;
+    wrapper.addEventListener("mousedown", function rememberReportPress(event) {
+        pressedOutside = event.target === wrapper;
+    });
+    wrapper.addEventListener("click", tryCatch(function closeReportOnBackdrop(event) {
+        if (event.target === wrapper && pressedOutside) {
+            closeReport();
+        }
+    }));
+    document.addEventListener("keydown", closeReportOnEscape);
+    // Même apparition progressive que sur le site
+    setTimeout(function showReport() {
+        wrapper.classList.add("modalWrapper--isActive");
+        root.lastElementChild.classList.add("modalWrapper__overflow--isActive");
+    }, 25);
+    runReport(loadReport(reportUrls[messageId]));
+}
+
+function closeReport() {
+    if (!report) {
+        return;
+    }
+    let closed = report;
+    report = undefined;
+    document.removeEventListener("keydown", closeReportOnEscape);
+    let captcha = closed.root.querySelector(".jvchat-report-captcha-widget");
+    if (captcha) {
+        captcha.dispatchEvent(new CustomEvent("jvchat:captcha-remove", { bubbles: true }));
+    }
+    closed.root.remove();
+    if (closed.previousFocus && document.contains(closed.previousFocus) && typeof closed.previousFocus.focus === "function") {
+        closed.previousFocus.focus();
+    }
+}
+
+let closeReportOnEscape = tryCatch(function reportKeydown(event) {
+    if (event.key === "Escape") {
+        closeReport();
+    }
+});
+
+function setReportContent(...nodes) {
+    report.content.textContent = "";
+    report.content.append(...nodes);
+}
+
+function makeReportFallbackLink() {
+    let link = makeElement("a", "jvchat-report-fallback", "Ouvrir le message sur le site pour le signaler");
+    link.href = getMessagePermalink(report.messageId);
+    link.target = "_blank";
+    link.rel = "noopener";
+    return link;
+}
+
+// Le signalement ne peut pas se poursuivre ici : le site reste accessible par le lien
+function showReportFailure(messages) {
+    let nodes = messages.map(message => makeElement("p", "report__error", message));
+    let fallback = makeElement("p", "report__info");
+    fallback.appendChild(makeReportFallbackLink());
+    setReportContent(...nodes, fallback);
+}
+
+// Erreurs affichées dans le formulaire, qui reste ouvert
+function showReportErrors(messages, withFallback) {
+    let errors = report.content.querySelector(".jvchat-report-errors");
+    errors.textContent = "";
+    for (let message of messages) {
+        errors.appendChild(makeElement("div", "", message));
+    }
+    if (withFallback) {
+        errors.appendChild(makeReportFallbackLink());
+    }
+    errors.classList.toggle("jvchat-hide", messages.length === 0);
+}
+
+function getReportErrors(result) {
+    let errors = result ? result.errors : undefined;
+    if (!errors) {
+        return [];
+    }
+    let list = typeof errors === "object" ? Object.values(errors) : [errors];
+    return list.map(htmlToText).filter(text => text !== "");
+}
+
+function setReportSending(sending) {
+    report.sending = sending;
+    let submit = report.content.querySelector(".report__submit");
+    submit.disabled = sending;
+    submit.querySelector(".report__loader").classList.toggle("jvchat-hide", !sending);
+}
+
+async function loadReport(url) {
+    let current = report;
+    current.url = url;
+    setReportContent(makeElement("p", "report__info", "Chargement…"));
+    let data = undefined;
+    try {
+        data = await requestReport(url);
+    } catch (error) {
+        console.error("[JVChat] Signalement :", error);
+    }
+    // Fenêtre fermée entre-temps
+    if (report !== current) {
+        return;
+    }
+    renderReport(data);
+}
+
+function renderReport(data) {
+    report.sending = false;
+    if (!data || typeof data !== "object") {
+        showReportFailure(["Le formulaire de signalement n'a pas pu être chargé."]);
+        return;
+    }
+    let errors = getReportErrors(data);
+    if (errors.length > 0) {
+        showReportFailure(errors);
+        return;
+    }
+    let renderers = { signalement: renderReportForm, boost: renderReportBoost, message: renderReportMessage, choice: renderReportChoice };
+    if (!Object.prototype.hasOwnProperty.call(renderers, data.formType)) {
+        showReportFailure(["Ce signalement n'est pas pris en charge par JVChat."]);
+        return;
+    }
+    report.locales = data.locales || {};
+    report.formType = data.formType;
+    // Comme sur le site, la session du formulaire est renvoyée telle quelle avec le type de formulaire
+    report.formSession = Object.assign({}, data.formSession, { formType: data.formType });
+    if (report.locales.title) {
+        report.root.querySelector(".modalWrapper__title").textContent = report.locales.title;
+    }
+    renderers[data.formType](data);
+}
+
+function makeReportField(...children) {
+    let field = makeElement("div", "report__field");
+    field.append(...children);
+    return field;
+}
+
+function makeReportSelect(name, placeholder) {
+    let select = makeElement("select", "report__select");
+    select.name = name;
+    select.id = `jvchat-report-${name}`;
+    let empty = makeElement("option", "", placeholder);
+    empty.value = "";
+    select.appendChild(empty);
+    return select;
+}
+
+// Liste déroulante obligatoire, avec son message quand rien n'est choisi
+function makeReportSelectWrapper(select, requiredMessage) {
+    let wrapper = makeElement("div", "report__inputWrapper");
+    let required = makeElement("div", "report__error jvchat-report-required jvchat-hide", requiredMessage);
+    wrapper.append(select, required);
+    select.addEventListener("change", tryCatch(function reportSelectChanged() {
+        if (select.value !== "") {
+            required.classList.add("jvchat-hide");
+        }
+    }));
+    return wrapper;
+}
+
+// Valeur choisie, ou undefined (avec le message d'erreur) si rien ne l'est
+function getReportSelectValue(select) {
+    let missing = select.value === "";
+    select.parentElement.querySelector(".jvchat-report-required").classList.toggle("jvchat-hide", !missing);
+    if (missing) {
+        select.focus();
+        return undefined;
+    }
+    return select.value;
+}
+
+// Fin commune aux formulaires : emplacement du captcha (rempli seulement si le serveur le demande),
+// erreurs renvoyées par le serveur, bouton d'envoi
+function finishReportForm(form, submitLabel, onSubmit) {
+    form.appendChild(makeElement("div", "report__captcha"));
+    let errors = makeElement("div", "report__error jvchat-report-errors jvchat-hide");
+    errors.setAttribute("role", "alert");
+    form.appendChild(errors);
+    let submit = makeElement("button", "simpleButton report__submit", submitLabel || "Valider");
+    submit.type = "submit";
+    submit.appendChild(makeElement("span", "loader report__loader jvchat-hide"));
+    let actions = makeElement("div", "report__actions");
+    actions.appendChild(submit);
+    form.appendChild(actions);
+    form.addEventListener("submit", tryCatch(function reportSubmitted(event) {
+        event.preventDefault();
+        onSubmit();
+    }));
+    setReportContent(form);
+}
+
+function makeReportFormElement() {
+    let form = makeElement("form", "report");
+    form.setAttribute("action", "#");
+    form.noValidate = true;
+    return form;
+}
+
+// Formulaire de signalement : pseudo, motif, remarques
+function renderReportForm(data) {
+    let locales = report.locales;
+    let form = makeReportFormElement();
+    form.appendChild(makeReportField(makeElement("label", "report__label", locales.pseudo), makeElement("span", "report__value", data.pseudo)));
+
+    let select = makeReportSelect("motif", locales.motif_placeholder);
+    let descriptions = {};
+    let reasons = data.reasons || {};
+    for (let group of Object.keys(reasons)) {
+        let optgroup = makeElement("optgroup");
+        optgroup.label = group;
+        for (let reason of [].concat(reasons[group] || [])) {
+            let option = makeElement("option", "", reason.label);
+            option.value = reason.id;
+            descriptions[reason.id] = reason.description || "";
+            optgroup.appendChild(option);
+        }
+        select.appendChild(optgroup);
+    }
+    let motifLabel = makeElement("label", "report__label", locales.motif);
+    motifLabel.htmlFor = select.id;
+    let motifRequired = (locales.validation && locales.validation.motifRequired) || "Merci de sélectionner un motif.";
+    form.appendChild(makeReportField(motifLabel, makeReportSelectWrapper(select, motifRequired)));
+
+    // Explication du motif choisi, comme sur le site
+    let description = makeElement("div", "report__description");
+    let descriptionField = makeReportField(description);
+    descriptionField.classList.add("jvchat-hide");
+    form.appendChild(descriptionField);
+    select.addEventListener("change", tryCatch(function reportMotifChanged() {
+        description.textContent = descriptions[select.value] || "";
+        descriptionField.classList.toggle("jvchat-hide", description.textContent === "");
+    }));
+
+    let textarea = makeElement("textarea", "report__textarea");
+    textarea.name = "reason";
+    textarea.id = "jvchat-report-reason";
+    textarea.rows = 4;
+    textarea.placeholder = locales.reason_placeholder || "";
+    let reasonLabel = makeElement("label", "report__label", locales.reason);
+    reasonLabel.htmlFor = textarea.id;
+    let reasonWrapper = makeElement("div", "report__inputWrapper");
+    reasonWrapper.appendChild(textarea);
+    form.appendChild(makeReportField(reasonLabel, reasonWrapper));
+
+    if (locales.info) {
+        form.appendChild(makeReportField(makeElement("div", "report__description", locales.info)));
+    }
+    finishReportForm(form, locales.submit, function sendReport() {
+        runReport(submitReport(false));
+    });
+    select.focus();
+}
+
+// Formulaire « boost » : confirmation simple, sans champ à remplir
+function renderReportBoost(data) {
+    let boost = data.boost || {};
+    let form = makeReportFormElement();
+    form.appendChild(makeElement("p", "report__info", boost.info));
+    form.appendChild(makeReportField(makeElement("label", "report__label", boost.label), makeElement("span", "report__value", boost.value)));
+    form.appendChild(makeReportField(makeElement("div", "report__description", boost.description)));
+    if (boost.gta) {
+        let gta = makeElement("p", "report__info", boost.gta.description);
+        let link = makeElement("a", "", boost.gta.label);
+        link.href = boost.gta.url;
+        link.target = "_blank";
+        link.rel = "noreferrer";
+        gta.appendChild(link);
+        form.appendChild(gta);
+    }
+    finishReportForm(form, boost.submit, function sendBoost() {
+        runReport(submitReport(false));
+    });
+}
+
+// Simple information (contenu déjà signalé ou déjà traité), avec l'historique du traitement s'il est fourni
+function renderReportMessage(data) {
+    let nodes = [makeElement("p", "report__info", data.message)];
+    if (data.history !== undefined && data.history !== null) {
+        nodes.push(makeReportHistory(data.history, report.locales.history || {}));
+    }
+    setReportContent(...nodes);
+}
+
+function makeReportHistory(history, locales) {
+    let steps = Array.isArray(history) ? history : Object.values(history);
+    let fragment = document.createDocumentFragment();
+    if (steps.length === 0) {
+        fragment.appendChild(makeElement("p", "", locales.empty));
+        return fragment;
+    }
+    let title = makeElement("p");
+    title.appendChild(makeElement("b", "", locales.title));
+    fragment.appendChild(title);
+    let list = makeElement("ul", "jvchat-report-history");
+    for (let step of steps) {
+        let item = makeElement("li", "", fillTemplate(locales.step_justification, { etape: step.etape }));
+        let treatments = makeElement("ul");
+        for (let treatment of step.traitements || []) {
+            let pseudo = treatment.pseudo ? ` (${treatment.pseudo})` : "";
+            let template = treatment.commentaire ? locales.traitement_with_justification : locales.traitement_without_justification;
+            let line = makeElement("li");
+            line.appendChild(makeElement("b", "", fillTemplate(template, { pseudo: pseudo, etat: treatment.etat })));
+            if (treatment.commentaire) {
+                line.append(makeElement("br"), treatment.commentaire);
+            }
+            if (treatment.motif) {
+                line.append(makeElement("br"), fillTemplate(locales.motif_changed, { motif: treatment.motif }));
+            }
+            treatments.appendChild(line);
+        }
+        item.appendChild(treatments);
+        if (step.decisions && step.decisions.length > 0) {
+            item.append(fillTemplate(locales.step_decision, { etape: step.etape }));
+            let decisions = makeElement("ul");
+            for (let decision of step.decisions) {
+                let line = makeElement("li");
+                line.append(makeElement("b", "", fillTemplate(locales.decision, { type: decision.type })), makeElement("br"), decision.commentaire);
+                decisions.appendChild(line);
+            }
+            item.appendChild(decisions);
+        }
+        list.appendChild(item);
+    }
+    fragment.appendChild(list);
+    return fragment;
+}
+
+// Choix préalable : la réponse du site indique le formulaire à afficher ensuite
+function renderReportChoice(data) {
+    let locales = report.locales;
+    let form = makeReportFormElement();
+    let select = makeReportSelect("choice", locales.choice_placeholder);
+    let fields = data.fields || {};
+    for (let key of Object.keys(fields)) {
+        let option = makeElement("option", "", fields[key] ? fields[key].name : "");
+        option.value = key;
+        select.appendChild(option);
+    }
+    let choiceRequired = (locales.validation && locales.validation.choiceRequired) || "Merci de faire un choix.";
+    form.appendChild(makeReportField(makeReportSelectWrapper(select, choiceRequired)));
+    finishReportForm(form, locales.submit, function sendChoice() {
+        runReport(submitReportChoice(data.action));
+    });
+    select.focus();
+}
+
+async function submitReportChoice(action) {
+    let current = report;
+    if (!current || current.sending) {
+        return;
+    }
+    let choice = getReportSelectValue(current.content.querySelector("select"));
+    if (choice === undefined) {
+        return;
+    }
+    let url = new URL(action, location.href);
+    url.searchParams.set("choice", choice);
+    setReportSending(true);
+    let result = undefined;
+    try {
+        result = await requestReport(url.href);
+    } catch (error) {
+        console.error("[JVChat] Signalement :", error);
+    }
+    if (report !== current) {
+        return;
+    }
+    if (!result || typeof result !== "object") {
+        setReportSending(false);
+        showReportErrors(["La connexion au serveur a échoué."]);
+        return;
+    }
+    if (typeof result.url === "string" && result.url !== "") {
+        // Le site referme sa fenêtre et attend un nouveau clic : JVChat enchaîne sur le formulaire indiqué
+        reportUrls[current.messageId] = result.url;
+        await loadReport(result.url);
+    } else if (result.formType || result.errors) {
+        renderReport(result);
+    } else {
+        finishReport(result, undefined);
+    }
+}
+
+async function submitReport(afterCaptcha) {
+    let current = report;
+    if (!current || (current.sending && !afterCaptcha)) {
+        return;
+    }
+    let form = current.content.querySelector("form");
+    let values = {};
+    if (current.formType === "boost") {
+        values.boost_submit = 1;
+    } else {
+        let motif = getReportSelectValue(form.elements["motif"]);
+        if (motif === undefined) {
+            return;
+        }
+        values.motif = motif;
+        // Comme sur le site, les remarques ne sont envoyées que si elles sont renseignées
+        if (form.elements["reason"].value !== "") {
+            values.reason = form.elements["reason"].value;
+        }
+    }
+    if (!afterCaptcha) {
+        current.captchaRounds = 0;
+    }
+    if (current.captchaToken) {
+        // Un jeton ne sert qu'une fois
+        values["cf-turnstile-response"] = current.captchaToken;
+        current.captchaToken = undefined;
+    }
+    let fields = Object.assign(values, current.formSession);
+    let body = new FormData();
+    for (let key of Object.keys(fields)) {
+        body.append(key, fields[key]);
+    }
+
+    setReportSending(true);
+    showReportErrors([]);
+    let result = undefined;
+    try {
+        result = await requestReport(current.url, body);
+    } catch (error) {
+        console.error("[JVChat] Signalement :", error);
+    }
+    if (report !== current) {
+        return;
+    }
+    if (!result || typeof result !== "object") {
+        setReportSending(false);
+        showReportErrors(["La connexion au serveur a échoué."]);
+        return;
+    }
+    if (result.formSession) {
+        current.formSession = result.formSession;
+    }
+    if (result.needsCaptcha === true) {
+        // Le serveur demande un captcha : il est exécuté, puis le formulaire est renvoyé avec le jeton
+        if (current.captchaRounds >= 2) {
+            setReportSending(false);
+            showReportErrors(["La vérification anti-robot n'a pas abouti."], true);
+            return;
+        }
+        current.captchaRounds++;
+        executeReportCaptcha(current);
+        return;
+    }
+    setReportSending(false);
+    let errors = getReportErrors(result);
+    if (errors.length > 0) {
+        showReportErrors(errors);
+        return;
+    }
+    finishReport(result, current.locales.success);
+}
+
+function finishReport(result, message) {
+    let messageId = report.messageId;
+    closeReport();
+    if (message) {
+        // Confirmation passagère, comme la notification du site
+        addAlertbox("success", htmlToText(message), 6000);
+    }
+    if (result && typeof result.url === "string" && result.url !== "") {
+        reportUrls[messageId] = result.url;
+    }
+    if (result && result.refreshMessages) {
+        setTimeout(tryCatch(forceUpdate), 1000);
+    }
+}
+
+// Captcha Turnstile : affiché dans le formulaire au moment où le serveur le demande. Le jeton
+// obtenu relance l'envoi.
+function executeReportCaptcha(current) {
+    let container = current.content.querySelector(".report__captcha");
+    let widget = container.querySelector(".jvchat-report-captcha-widget");
+    if (!widget) {
+        let block = makeElement("div");
+        let notice = makeElement("div", "jvchat-report-captcha-notice", "Protection par Turnstile - ");
+        let privacy = makeElement("a", "", "Confidentialité");
+        privacy.href = "https://www.cloudflare.com/fr-fr/privacypolicy/";
+        let terms = makeElement("a", "", "Conditions");
+        terms.href = "https://www.cloudflare.com/fr-fr/website-terms/";
+        for (let link of [privacy, terms]) {
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.tabIndex = -1;
+        }
+        notice.append(privacy, " - ", terms);
+        widget = makeElement("div", "jvchat-report-captcha-widget");
+        widget.setAttribute("data-sitekey", turnstileSiteKey);
+        block.append(notice, widget);
+        container.appendChild(block);
+        widget.addEventListener("jvchat:captcha-token", tryCatch(function reportCaptchaSolved() {
+            if (report !== current) {
+                return;
+            }
+            current.captchaToken = widget.getAttribute("data-jvchat-token");
+            runReport(submitReport(true));
+        }));
+        widget.addEventListener("jvchat:captcha-error", tryCatch(function reportCaptchaFailed() {
+            if (report !== current) {
+                return;
+            }
+            setReportSending(false);
+            showReportErrors([`La vérification anti-robot a échoué (${widget.getAttribute("data-jvchat-error") || "erreur inconnue"}).`], true);
+        }));
+    }
+    installCaptchaBridge();
+    widget.dispatchEvent(new CustomEvent("jvchat:captcha-execute", { bubbles: true }));
+}
+
+function installCaptchaBridge() {
+    if (document.getElementById("jvchat-captcha-bridge")) {
+        return;
+    }
+    let script = document.createElement("script");
+    script.id = "jvchat-captcha-bridge";
+    script.textContent = `(${captchaBridge.toString()})();`;
+    document.head.appendChild(script);
+}
+
+// Exécutée dans le contexte de la page, où vit Turnstile, hors de portée du bac à sable du
+// gestionnaire de scripts. Les échanges avec JVChat passent par des évènements et des attributs
+// de l'élément qui reçoit le captcha.
+function captchaBridge() {
+    var widgets = new WeakMap();
+
+    function notify(container, name, attribute, value) {
+        container.setAttribute(attribute, value);
+        container.dispatchEvent(new CustomEvent(name));
+    }
+
+    function whenReady(callback, onError) {
+        if (window.turnstile) {
+            callback();
+            return;
+        }
+        if (!document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]')) {
+            // Même adresse que le site : son propre chargeur considère alors Turnstile comme chargé
+            if (typeof window.onloadCallbackCaptcha !== "function") {
+                window.onloadCallbackCaptcha = function () { };
+            }
+            var script = document.createElement("script");
+            script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadCallbackCaptcha&render=explicit";
+            script.onerror = function () {
+                onError("chargement impossible");
+            };
+            document.head.appendChild(script);
+        }
+        var tries = 0;
+        var timer = setInterval(function () {
+            if (window.turnstile) {
+                clearInterval(timer);
+                callback();
+            } else if (++tries > 100) {
+                clearInterval(timer);
+                onError("délai dépassé");
+            }
+        }, 100);
+    }
+
+    document.addEventListener("jvchat:captcha-execute", function (event) {
+        var container = event.target;
+        whenReady(function () {
+            var id = widgets.get(container);
+            if (id === undefined) {
+                var theme = "auto";
+                if (window.jvc && typeof window.jvc.hasDarkTheme === "function") {
+                    theme = window.jvc.hasDarkTheme() ? "dark" : "light";
+                }
+                id = window.turnstile.render(container, {
+                    sitekey: container.getAttribute("data-sitekey"),
+                    theme: theme,
+                    appearance: "interaction-only",
+                    execution: "execute",
+                    callback: function (token) {
+                        notify(container, "jvchat:captcha-token", "data-jvchat-token", token);
+                        window.turnstile.reset(id);
+                    },
+                    "error-callback": function (code) {
+                        notify(container, "jvchat:captcha-error", "data-jvchat-error", String(code));
+                        return true;
+                    }
+                });
+                widgets.set(container, id);
+            }
+            window.turnstile.execute(id);
+        }, function (reason) {
+            notify(container, "jvchat:captcha-error", "data-jvchat-error", reason);
+        });
+    });
+
+    document.addEventListener("jvchat:captcha-remove", function (event) {
+        var id = widgets.get(event.target);
+        if (id !== undefined && window.turnstile) {
+            window.turnstile.remove(id);
+            widgets.delete(event.target);
+        }
+    });
 }
 
 function getTopicKey() {
@@ -3089,6 +3784,7 @@ function addMessages(messages, editing, requestTimestamp) {
             for (let i = 0; i < nb - maxDisplayedMessages; i++) {
                 lastRemoved = blocMessages[0].getElementsByClassName("jvchat-message")[0];
                 delete lastEditionTime[lastRemoved.getAttribute("jvchat-id")];
+                delete reportUrls[lastRemoved.getAttribute("jvchat-id")];
                 main.removeChild(blocMessages[0]);
             }
             resetHistoryStart(lastRemoved);
@@ -3829,13 +4525,18 @@ function parsePage(res, requestTimestamp) {
     };
 }
 
-function addAlertbox(type, message) {
-    // type: success / warning / danger
+function addAlertbox(type, message, duration) {
+    // type: success / warning / danger ; duration (ms) : fermeture automatique, sinon l'alerte reste affichée
     let alert = `<div class="alert alert-${type}">
         <button class="close jvchat-alert-close" aria-hidden="true" data-dismiss="alert" type="button">×</button>
         <div class="alert-row">${escapeHtml(message)}</div>
         </div>`;
-    document.getElementById("jvchat-fixed-alert").insertAdjacentHTML("afterend", alert);
+    let fixedAlert = document.getElementById("jvchat-fixed-alert");
+    fixedAlert.insertAdjacentHTML("afterend", alert);
+    if (duration) {
+        let added = fixedAlert.nextElementSibling;
+        setTimeout(() => added.remove(), duration);
+    }
 }
 
 function setFixedAlert(type, message, changeFavicon) {
@@ -4222,6 +4923,16 @@ function dontScrollOnExpand(event) {
         let bloc = target.closest(".jvchat-message");
         event.stopPropagation();
         requestDelete(bloc);
+    } else if (classes.contains("jvchat-signal")) {
+        let bloc = target.closest(".jvchat-message");
+        let messageId = bloc ? bloc.getAttribute("jvchat-id") : undefined;
+        // Clic simple : fenêtre de signalement de JVChat. Sinon (Ctrl, Maj, URL de signalement
+        // inconnue), le lien ouvre le message en vue classique.
+        let plainClick = event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+        if (plainClick && Object.prototype.hasOwnProperty.call(reportUrls, messageId)) {
+            event.preventDefault();
+            openReport(messageId);
+        }
     } else if (classes.contains("jvchat-edition-cancel")) {
         let bloc = target.closest(".jvchat-message");
         let isDown = isScrollDown();
