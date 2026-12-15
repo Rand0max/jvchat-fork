@@ -279,18 +279,17 @@ function getLockReason(lockReason) {
     return "";
 }
 
+// Raison du verrouillage du topic ("" si elle n'est pas donnée), undefined si le topic est ouvert
 function getTopicLocked(elem, payload) {
     // Old structure
     let lock = elem.getElementsByClassName("message-lock-topic")[0];
     if (lock !== undefined) {
-        let reason = lock.getElementsByTagName("span")[0].textContent.trim();
-        return `Le topic a été verrouillé pour la raison suivante : "${reason}"`;
+        return lock.getElementsByTagName("span")[0].textContent.trim();
     }
     // New structure : payload de la page reçue, à défaut le dernier payload connu
     let forum = (payload || getActivePayload() || {}).forum;
     if (forum && forum.isForumReadOnly) {
-        let reason = getLockReason(forum.lockReason) || "raison inconnue";
-        return `Le topic a été verrouillé pour la raison suivante : "${reason}"`;
+        return getLockReason(forum.lockReason);
     }
     return undefined;
 }
@@ -1109,6 +1108,7 @@ function clearPage(document) {
         messagesContainer.classList.add("jvchat-messages-container");
     }
     document.getElementById("forum-main-col").insertAdjacentHTML("afterbegin", "<div id='jvchat-alerts'><div id='jvchat-fixed-alert' class='jvchat-hide'><div class='alert-row'></div></div><div id='jvchat-turbo-warning' class='jvchat-hide'><button class='close jvchat-alert-hide' aria-hidden='true' data-dismiss='alert' type='button'>×</button><div class='alert-row'></div></div><div id='jvchat-degraded-refresh-warning' class='jvchat-hide'><div class='alert-row'></div></div></div>");
+    document.getElementById("jvchat-alerts").insertAdjacentHTML("afterend", "<div id='jvchat-lock-notice' class='jvchat-hide'><i class='icon-lock'></i><div><strong>Topic verrouillé</strong><span id='jvchat-lock-reason'></span></div></div>");
 
     document.getElementsByClassName("layout__contentMain")[0].insertAdjacentHTML("afterbegin", getPanelHtml());
     document.getElementsByClassName("layout__contentMain")[0].insertAdjacentHTML("beforeend", "<div id='jvchat-right-padding'></div>");
@@ -1233,7 +1233,8 @@ function clearPage(document) {
             }
             nbNewMessage = 0;
         } else {
-            if (!isError && !isLocked) {
+            // La croix sur l'icône de l'onglet ne signale que les erreurs
+            if (!isError) {
                 setFavicon("");
             }
             resumeUpdatesWhenVisible();
@@ -3793,16 +3794,20 @@ function parsePage(res, requestTimestamp) {
 
 
 
-    let locked = getTopicLocked(res, payload);
-    let isLocked_ = (locked !== undefined);
+    let lockReason = getTopicLocked(res, payload);
+    let isLocked_ = (lockReason !== undefined);
     if (isLocked_ && !isLocked) {
         updateIntervalIdx = updateIntervalMax;
-        setFixedAlert("warning", locked, true);
-        isAlert = false;
+        if (isAlert) {
+            // Comme auparavant, les alertes de la page ne sont pas reprises sur un topic verrouillé
+            removeFixedAlert(undefined, false);
+            isAlert = false;
+        }
     } else if (!isLocked_ && isLocked) {
         updateIntervalIdx = 0;
-        removeFixedAlert("Le topic a été dévérouillé", true);
+        addAlertbox("success", "Le topic a été dévérouillé");
     }
+    setLockNotice(lockReason);
     isLocked = isLocked_;
 
     let alerts = parseAlerts(res);
@@ -3867,6 +3872,26 @@ function removeFixedAlert(message, changeFavicon) {
             setFavicon(nbNewMessage > 99 ? 99 : nbNewMessage);
         } else {
             setFavicon("");
+        }
+    }
+}
+
+// Topic verrouillé : bandeau au-dessus du fil, qui ne recouvre aucun message (reason undefined :
+// topic ouvert). Sans zone de saisie, le bouton « Citer » n'a pas d'usage : il est masqué.
+function setLockNotice(reason) {
+    let notice = document.getElementById("jvchat-lock-notice");
+    let locked = reason !== undefined;
+    document.getElementById("jvchat-main").classList.toggle("jvchat-readonly", locked || !getTextArea());
+    if (locked) {
+        document.getElementById("jvchat-lock-reason").textContent = reason === "" ? "" : ` : ${reason}`;
+    }
+    let shown = !notice.classList.contains("jvchat-hide");
+    if (locked !== shown) {
+        // Le bandeau change la hauteur du fil : il reste calé en bas s'il l'était
+        let isDown = isScrollDown();
+        notice.classList.toggle("jvchat-hide", !locked);
+        if (isDown) {
+            setScrollDown();
         }
     }
 }

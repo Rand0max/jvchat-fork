@@ -349,6 +349,27 @@ body.jvchat-hide-risibank #risibank-container .jvchat-external-toggle__title {
   border-radius: 0.5rem;
 }
 
+/* Topic verrouille : bandeau au-dessus du fil (premiere rangee de la grille). Contrairement aux
+   alertes, il ne recouvre ni les messages ni le bouton des messages precedents. */
+#jvchat-lock-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.45rem 0.875rem;
+  border-bottom: 0.0625rem solid var(--jv-border-color, rgba(128, 128, 128, 0.35));
+  background-color: var(--jv-block-bg-color, transparent);
+  font-size: 0.85rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+#jvchat-lock-notice i {
+  flex: 0 0 auto;
+  font-size: 1rem;
+  line-height: 1;
+}
+
 #jvchat-leftbar {
   max-width: 15rem;
   width: 13rem;
@@ -717,6 +738,11 @@ label {
 
 .jvchat-picto:hover {
   opacity: 1 !important;
+}
+
+/* Pas de zone de saisie (topic verrouille) : le bouton "Citer" n'a pas d'usage */
+#jvchat-main.jvchat-readonly .jvchat-quote {
+  display: none;
 }
 
 .jvchat-quote {
