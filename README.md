@@ -25,6 +25,7 @@
 - Édition au clavier : flèche haut pour modifier son dernier message, Entrée pour valider, Échap pour annuler
 - Bouton « Quitter JVChat » et option « Activation automatique »
 - Barre latérale redimensionnable, à la souris ou au doigt
+- Zone de saisie : elle s'agrandit en douceur sans recouvrir les messages, et se réduit quand elle est vide
 - Thème : JVChat suit le thème clair / sombre de JVC
 - Pseudos des modérateurs et administrateurs en couleur, stickers animés au survol
 - Affichage mobile corrigé : texte des messages et largeur du fil

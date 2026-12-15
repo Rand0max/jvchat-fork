@@ -309,8 +309,43 @@ body.jvchat-hide-risibank #risibank-container .jvchat-external-toggle__title {
   font-size: 0.75rem;
 }
 
-.jvchat-textarea-focus {
+/* Zone de saisie : reduite tant qu'elle est vide et sans focus, agrandie avec sa barre d'outils des
+   qu'on y travaille. Les hauteurs sont explicites pour que la transition puisse jouer. Le court
+   delai avant la reduction laisse au focus le temps de revenir, par exemple apres un clic sur un
+   bouton de la barre. */
+#bloc-formulaire-forum .messageEditor__edit {
+  transition: height 0.15s ease-out 0.1s;
+}
+
+#bloc-formulaire-forum:not(.jvchat-reduced) .messageEditor__edit {
+  height: 4rem !important;
+}
+
+#bloc-formulaire-forum .messageEditor__buttonEdit {
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: max-height 0.15s ease-out 0.1s, opacity 0.15s ease-out 0.1s;
+}
+
+/* Agrandie : focus dans l'editeur, clic en cours (un bouton de la barre ne prend pas le focus dans
+   tous les navigateurs) ou brouillon present */
+#bloc-formulaire-forum .messageEditor__containerEdit:is(:focus-within, :active, :has(.messageEditor__edit:not(:placeholder-shown))) .messageEditor__edit {
   height: 8rem !important;
+  transition-delay: 0s;
+}
+
+#bloc-formulaire-forum .messageEditor__containerEdit:is(:focus-within, :active, :has(.messageEditor__edit:not(:placeholder-shown))) .messageEditor__buttonEdit {
+  max-height: 9rem;
+  opacity: 1;
+  transition: max-height 0.15s ease-in, opacity 0.15s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #bloc-formulaire-forum .messageEditor__edit,
+  #bloc-formulaire-forum .messageEditor__containerEdit .messageEditor__buttonEdit {
+    transition: none !important;
+  }
 }
 
 .jvchat-disabled-form {

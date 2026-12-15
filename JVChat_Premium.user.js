@@ -100,6 +100,10 @@ let lastHistoryTimestamp = 0;
 let historyMinDelay = 3000;
 let historyScrollThreshold = 200;
 let lastMainScrollTop = 0;
+// Suivi du défilement pour keepBottomOnResize : le fil était-il en bas, et position de référence
+// (non arrondie) quand il ne l'était pas
+let mainWasDown = true;
+let mainScrollAnchor = 0;
 let urlToHistory = undefined;
 let editReturnFocus = false;
 let autoStartDelay = 300;
@@ -235,27 +239,6 @@ function getJvcHash(type = "liste_messages") {
         return getDeletionHash(document);
     }
     return undefined;
-}
-
-function manageTextareaSimpleHeight() {
-    const textarea = getTextArea();
-    const postButton = document.querySelector('.postMessage');
-
-    if (!textarea || !postButton) {
-        return;
-    }
-
-    textarea.addEventListener('focus', function () {
-        textarea.classList.toggle("jvchat-textarea-focus", true);
-        let toolbar = document.querySelector(".buttonsEditor, .jv-editor-toolbar");
-        if (toolbar) {
-            toolbar.classList.remove("jvchat-hide");
-        }
-    });
-
-    postButton.addEventListener('click', function () {
-        textarea.classList.toggle("jvchat-textarea-focus", false);
-    });
 }
 
 // Raison du verrouillage dans le payload : un tableau vide quand le topic est ouvert, sinon un
@@ -1144,18 +1127,15 @@ function clearPage(document) {
         formContainer.classList.add("jvchat-hide");
     }
 
-    let toolbar = formContainer ? (formContainer.querySelector(".buttonsEditor, .jv-editor-toolbar")) : null;
-    if (toolbar) {
-        toolbar.classList.add("jvchat-hide");
-    }
-
     document.getElementById("jvchat-main").addEventListener("click", tryCatch(dontScrollOnExpand));
+    document.getElementById("jvchat-main").addEventListener("scroll", tryCatch(rememberScrollPosition));
     document.getElementById("jvchat-main").addEventListener("scroll", tryCatch(hideNewMessagesPillAtBottom));
     document.getElementById("jvchat-main").addEventListener("scroll", tryCatch(loadHistoryOnScrollUp));
     document.getElementById("jvchat-main").addEventListener("wheel", tryCatch(loadHistoryOnWheelUp), { passive: true });
     document.getElementById("jvchat-main").addEventListener("pointerover", tryCatch(animateSticker));
     document.getElementById("jvchat-main").addEventListener("mouseover", tryCatch(animateSticker));
     document.getElementById("jvchat-history-button").addEventListener("click", tryCatch(requestPreviousMessages));
+    keepBottomOnResize();
     document.getElementById("jvchat-new-messages").addEventListener("click", tryCatch(showNewMessages));
 
     document.getElementById("jvchat-alerts").addEventListener("click", tryCatch(closeAlert));
@@ -2152,6 +2132,9 @@ async function postJvcMessage() {
 
     let textarea = getTextArea();
     let formulaire = document.getElementById("bloc-formulaire-forum");
+    // Désactivée pendant l'envoi, la zone de saisie perd le focus : il lui est rendu ensuite, pour
+    // qu'elle reste ouverte quand on enchaîne les messages au clavier
+    let hadFocus = document.activeElement === textarea;
 
     formulaire.classList.add("jvchat-disabled-form");
     textarea.setAttribute("disabled", "true");
@@ -2239,6 +2222,9 @@ async function postJvcMessage() {
 
         formulaire.classList.remove("jvchat-disabled-form");
         textarea.removeAttribute("disabled");
+        if (hadFocus) {
+            textarea.focus();
+        }
 
         if (handleApiResponseError(res, 'l\'envoi du message')) {
             // Renouvellement du CRPS (form-session) si JVC en renvoie un nouveau
@@ -2270,6 +2256,9 @@ async function postJvcMessage() {
         addAlertbox("danger", err.message || err);
         formulaire.classList.remove("jvchat-disabled-form");
         textarea.removeAttribute("disabled");
+        if (hadFocus) {
+            textarea.focus();
+        }
         postingMessage = false;
     }
 }
@@ -3440,7 +3429,6 @@ function triggerJVChat() {
         toggleTextarea();
     }
 
-    manageTextareaSimpleHeight();
     autoHideTurnstileErrorMessages();
 
     let activationEvent = new CustomEvent('jvchat:activation');
@@ -4255,6 +4243,43 @@ function isScrollDown() {
 function setScrollDown() {
     let element = document.getElementById("jvchat-main");
     element.scrollTop = element.scrollHeight + 10000;
+    mainWasDown = true;
+}
+
+function rememberScrollPosition() {
+    let top = document.getElementById("jvchat-main").scrollTop;
+    // Un écart avec la position de référence signale un défilement qui ne vient pas de
+    // keepBottomOnResize : il devient la nouvelle référence
+    if (Math.abs(top - mainScrollAnchor) >= 1) {
+        mainScrollAnchor = top;
+    }
+    mainWasDown = isScrollDown();
+}
+
+// La zone des messages change de hauteur quand la zone de saisie s'agrandit ou se réduit. Le bas du
+// fil reste alors en place : les messages sont poussés vers le haut au lieu d'être recouverts, où
+// qu'on soit dans le fil, et on reste en bas si on y était.
+function keepBottomOnResize() {
+    if (typeof ResizeObserver === "undefined") {
+        return;
+    }
+    let main = document.getElementById("jvchat-main");
+    let height = undefined;
+    new ResizeObserver(tryCatch(function mainResized() {
+        let delta = height - main.clientHeight;
+        height = main.clientHeight;
+        if (mainWasDown) {
+            setScrollDown();
+            mainScrollAnchor = main.scrollTop;
+        } else if (delta) {
+            // La référence n'est pas relue dans la page : le navigateur arrondit la position au pixel
+            // physique, et l'erreur s'accumulerait à chaque image de la transition
+            mainScrollAnchor += delta;
+            main.scrollTop = mainScrollAnchor;
+        }
+        // Ce déplacement n'est pas une remontée du fil par l'utilisateur
+        lastMainScrollTop = main.scrollTop;
+    })).observe(main);
 }
 
 function shouldAutoStart(resumed) {
