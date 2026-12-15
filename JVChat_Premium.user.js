@@ -258,22 +258,40 @@ function manageTextareaSimpleHeight() {
     });
 }
 
-function getTopicLocked(elem) {
+// Raison du verrouillage dans le payload : un tableau vide quand le topic est ouvert, sinon un
+// objet de la forme { post: { prefix: "Sujet fermé pour la raison suivante : ", message: "..." } }
+function getLockReason(lockReason) {
+    if (typeof lockReason === "string") {
+        return lockReason.trim();
+    }
+    if (!lockReason || typeof lockReason !== "object") {
+        return "";
+    }
+    if (typeof lockReason.message === "string") {
+        return lockReason.message.trim();
+    }
+    for (let key of Object.keys(lockReason)) {
+        let reason = key === "prefix" ? "" : getLockReason(lockReason[key]);
+        if (reason !== "") {
+            return reason;
+        }
+    }
+    return "";
+}
+
+function getTopicLocked(elem, payload) {
     // Old structure
     let lock = elem.getElementsByClassName("message-lock-topic")[0];
     if (lock !== undefined) {
         let reason = lock.getElementsByTagName("span")[0].textContent.trim();
         return `Le topic a été verrouillé pour la raison suivante : "${reason}"`;
     }
-    // New structure: check payload
-    try {
-        let payload = getForumPayload();
-        if (payload && payload.forum && payload.forum.isForumReadOnly) {
-            // lockReason est un tableau, vide quand aucune raison n'est donnée
-            let reason = [].concat(payload.forum.lockReason || []).join(" ").trim() || "raison inconnue";
-            return `Le topic a été verrouillé pour la raison suivante : "${reason}"`;
-        }
-    } catch { /* ignore */ }
+    // New structure : payload de la page reçue, à défaut le dernier payload connu
+    let forum = (payload || getActivePayload() || {}).forum;
+    if (forum && forum.isForumReadOnly) {
+        let reason = getLockReason(forum.lockReason) || "raison inconnue";
+        return `Le topic a été verrouillé pour la raison suivante : "${reason}"`;
+    }
     return undefined;
 }
 
@@ -3775,7 +3793,7 @@ function parsePage(res, requestTimestamp) {
 
 
 
-    let locked = getTopicLocked(res);
+    let locked = getTopicLocked(res, payload);
     let isLocked_ = (locked !== undefined);
     if (isLocked_ && !isLocked) {
         updateIntervalIdx = updateIntervalMax;
