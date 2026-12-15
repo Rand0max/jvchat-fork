@@ -1656,6 +1656,7 @@ function openReport(messageId) {
         previousFocus: document.activeElement,
         locales: {},
         formSession: {},
+        fields: {},
         sending: false,
         captchaRounds: 0
     };
@@ -1789,6 +1790,7 @@ function renderReport(data) {
     report.formType = data.formType;
     // Comme sur le site, la session du formulaire est renvoyée telle quelle avec le type de formulaire
     report.formSession = Object.assign({}, data.formSession, { formType: data.formType });
+    report.fields = {};
     if (report.locales.title) {
         report.root.querySelector(".modalWrapper__title").textContent = report.locales.title;
     }
@@ -2053,29 +2055,36 @@ async function submitReport(afterCaptcha) {
         return;
     }
     let form = current.content.querySelector("form");
-    let values = {};
+    // Comme sur le site, les champs s'accumulent d'un envoi à l'autre : la session renvoyée par le
+    // serveur ne reprend pas le type de formulaire, sans lequel il réaffiche le formulaire au lieu
+    // de traiter l'envoi
+    let fields = current.fields;
     if (current.formType === "boost") {
-        values.boost_submit = 1;
+        fields.boost_submit = 1;
     } else {
         let motif = getReportSelectValue(form.elements["motif"]);
         if (motif === undefined) {
             return;
         }
-        values.motif = motif;
-        // Comme sur le site, les remarques ne sont envoyées que si elles sont renseignées
+        fields.motif = motif;
+        // Les remarques ne sont envoyées que si elles sont renseignées
         if (form.elements["reason"].value !== "") {
-            values.reason = form.elements["reason"].value;
+            fields.reason = form.elements["reason"].value;
+        } else {
+            delete fields.reason;
         }
     }
     if (!afterCaptcha) {
         current.captchaRounds = 0;
     }
+    // Un jeton ne sert qu'une fois
     if (current.captchaToken) {
-        // Un jeton ne sert qu'une fois
-        values["cf-turnstile-response"] = current.captchaToken;
+        fields["cf-turnstile-response"] = current.captchaToken;
         current.captchaToken = undefined;
+    } else {
+        delete fields["cf-turnstile-response"];
     }
-    let fields = Object.assign(values, current.formSession);
+    Object.assign(fields, current.formSession);
     let body = new FormData();
     for (let key of Object.keys(fields)) {
         body.append(key, fields[key]);
@@ -2115,6 +2124,11 @@ async function submitReport(afterCaptcha) {
     let errors = getReportErrors(result);
     if (errors.length > 0) {
         showReportErrors(errors);
+        return;
+    }
+    if (current.formType === "signalement" && result.formType === "signalement") {
+        // Le serveur a réaffiché le formulaire au lieu de traiter l'envoi : rien n'est enregistré
+        showReportErrors(["JVC n'a pas confirmé le signalement : vous pouvez valider à nouveau."], true);
         return;
     }
     finishReport(result, current.locales.success);
